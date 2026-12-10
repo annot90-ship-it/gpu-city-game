@@ -2637,8 +2637,10 @@ export class GameEngine {
       tx - actor.root.position.x,
       tz - actor.root.position.z
     );
+    // Keep the original ranged-unit formation dead zone while melee/no-target units use 0.6m.
+    const formationThreshold = selectedTarget && isRangedUnit ? 0.7 : 0.6;
 
-    if (distToSlot > 0.6) {
+    if (distToSlot > formationThreshold) {
       this.steerAllyToward(actor, tx, tz, dt, distToSlot > 3.8);
     } else {
       actor.yaw +=
