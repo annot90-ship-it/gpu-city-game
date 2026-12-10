@@ -147,10 +147,11 @@ function compactGeometryByMaterial(srcGeo: THREE.BufferGeometry): THREE.BufferGe
         newUv[writeOffset * 2 + 1] = uvAttr.getY(sv);
       }
       if (newColor && colorAttr) {
-        for (let component = 0; component < colorAttr.itemSize; component++) {
-          newColor[writeOffset * colorAttr.itemSize + component] =
-            colorAttr.getComponent(sv, component);
-        }
+        const colorOffset = writeOffset * colorAttr.itemSize;
+        newColor[colorOffset] = colorAttr.getX(sv);
+        if (colorAttr.itemSize > 1) newColor[colorOffset + 1] = colorAttr.getY(sv);
+        if (colorAttr.itemSize > 2) newColor[colorOffset + 2] = colorAttr.getZ(sv);
+        if (colorAttr.itemSize > 3) newColor[colorOffset + 3] = colorAttr.getW(sv);
       }
       writeOffset++;
     }
@@ -167,7 +168,7 @@ function compactGeometryByMaterial(srcGeo: THREE.BufferGeometry): THREE.BufferGe
   if (newColor && colorAttr) {
     dstGeo.setAttribute(
       'color',
-      new THREE.BufferAttribute(newColor, colorAttr.itemSize, colorAttr.normalized)
+      new THREE.BufferAttribute(newColor, colorAttr.itemSize)
     );
   }
   dstGeo.computeBoundingBox();
