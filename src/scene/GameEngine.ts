@@ -2878,9 +2878,9 @@ export class GameEngine {
       }
     }
 
-    // 3. Mob rendering is capped at 80m and full AI/animation at 72m.
+    // 3. Mob rendering is capped at 80m; full AI/animation stays within 68m.
     const mobRenderRadius = Math.min(this.visibilityDistance, 80);
-    const activeSimRadius = Math.min(mobRenderRadius, 72);
+    const activeSimRadius = Math.min(mobRenderRadius, 68);
     const px = player ? player.root.position.x : 0;
     const pz = player ? player.root.position.z : 0;
 

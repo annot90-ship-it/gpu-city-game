@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { createFbxStandardMaterial, hasUsableVertexColors } from './fbxMaterials';
+import { createFbxStandardMaterial } from './fbxMaterials';
 
 export type NatureAssetId =
   | 'CommonTree_1'
@@ -70,6 +70,7 @@ const NATURE_SPECS: NatureSpec[] = [
 
 const natureFbxLoader = new FBXLoader();
 const natureAssetLoads = new Map<string, Promise<THREE.Group>>();
+const NATURE_INSTANCE_CELL_SIZE = 72;
 
 function loadNatureFbxOnce(url: string): Promise<THREE.Group> {
   const cached = natureAssetLoads.get(url);
@@ -353,9 +354,12 @@ export function loadNatureAsync(
   const disposableMats: THREE.Material[] = [];
   let disposed = false;
 
+  // Keep batches spatially small so Three.js can frustum-cull distant foliage chunks.
   const grouped = new Map<string, NaturePlacement[]>();
   for (const p of placements) {
-    const key = `${p.zone}:${p.assetId}`;
+    const cellX = Math.floor(p.x / NATURE_INSTANCE_CELL_SIZE);
+    const cellZ = Math.floor(p.z / NATURE_INSTANCE_CELL_SIZE);
+    const key = `${p.zone}:${p.assetId}:${cellX}:${cellZ}`;
     let list = grouped.get(key);
     if (!list) {
       list = [];
@@ -399,9 +403,8 @@ export function loadNatureAsync(
 
           const sourceGeometry = sourceMesh.geometry.clone();
           sourceGeometry.applyMatrix4(sourceMesh.matrixWorld);
-          if (!hasUsableVertexColors(sourceGeometry) && sourceGeometry.getAttribute('color')) {
-            sourceGeometry.deleteAttribute('color');
-          }
+          // Nature FBX assets use diffuse material colors/textures, not vertex-color multiplication.
+          sourceGeometry.deleteAttribute('color');
 
           const convertMaterial = (source: THREE.Material): THREE.MeshStandardMaterial => {
             const converted = createFbxStandardMaterial(source, sourceGeometry);
@@ -420,14 +423,18 @@ export function loadNatureAsync(
           }
           disposableGeos.push(geo);
 
-          for (let z = 1; z <= 6; z++) {
-            const items = grouped.get(`${z}:${spec.id}`);
-            if (!items || items.length === 0) continue;
+          for (const [batchKey, items] of grouped) {
+            const [zoneToken, assetToken] = batchKey.split(':', 2);
+            if (assetToken !== spec.id || items.length === 0) continue;
+            const zoneId = Number(zoneToken);
+            if (!Number.isInteger(zoneId) || zoneId < 1 || zoneId > 6) continue;
 
             const inst = new THREE.InstancedMesh(geo, materials, items.length);
-            // Foliage is instanced and never casts per-object shadows.
+            // Static, spatially bounded foliage batches are cheap to upload and frustum-cull.
+            inst.instanceMatrix.setUsage(THREE.StaticDrawUsage);
             inst.castShadow = false;
             inst.receiveShadow = false;
+            inst.frustumCulled = true;
 
             for (let i = 0; i < items.length; i++) {
               const placement = items[i];
@@ -445,7 +452,7 @@ export function loadNatureAsync(
 
             inst.instanceMatrix.needsUpdate = true;
             inst.computeBoundingSphere();
-            zoneGroups.get(z)?.add(inst);
+            zoneGroups.get(zoneId)?.add(inst);
           }
         }
       } catch (err) {
@@ -455,7 +462,7 @@ export function loadNatureAsync(
   );
 
   const blockingPlacements = placements.filter((placement) => placement.colliderRadius > 0);
-    const resolveObstacleCollision = (
+  const resolveObstacleCollision = (
     position: THREE.Vector3,
     entityRadius: number
   ): boolean => {
