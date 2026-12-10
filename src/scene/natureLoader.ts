@@ -71,22 +71,34 @@ const NATURE_SPECS: NatureSpec[] = [
 function getNatureFallbackColor(
   assetId: NatureAssetId,
   meshName: string,
-  materialName: string
+  materialName: string,
+  geometry: THREE.BufferGeometry
 ): number {
   const labels = `${meshName} ${materialName}`.toLowerCase();
   if (assetId.startsWith('Rock_')) return 0x858585;
   if (assetId === 'Mushroom_Common') {
     return /stem|stalk|underside/i.test(labels) ? 0xe8dfc9 : 0xd9534f;
   }
+  if (assetId.startsWith('DeadTree_')) return 0x79553a;
   if (
     assetId.startsWith('CommonTree_') ||
-    assetId.startsWith('DeadTree_') ||
     assetId.startsWith('TwistedTree_') ||
     assetId.startsWith('Pine_')
   ) {
     if (/leaf|leaves|foliage|crown|canopy|needle/i.test(labels)) return 0x3f8f42;
     if (/trunk|bark|wood|stem/i.test(labels)) return 0x79553a;
-    // FBX exports often name meshes generically; the fallback favors green canopy materials.
+
+    // Generic FBX mesh names are classified by shape: slender vertical pieces are trunks,
+    // while broad pieces are crowns/foliage. Conifers default to green when names are generic.
+    if (assetId.startsWith('Pine_')) return 0x3f8f42;
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox;
+    if (bounds) {
+      const size = new THREE.Vector3();
+      bounds.getSize(size);
+      const horizontalSpan = Math.max(size.x, size.z, 0.001);
+      if (size.y > horizontalSpan * 1.35) return 0x79553a;
+    }
     return 0x3f8f42;
   }
   if (assetId.startsWith('Grass_') || assetId.startsWith('Fern_')) return 0x4b9b42;
@@ -439,7 +451,7 @@ export function loadNatureAsync(
             const converted = createFbxStandardMaterial(
               source,
               sourceGeometry,
-              getNatureFallbackColor(spec.id, sourceMesh.name, source.name)
+              getNatureFallbackColor(spec.id, sourceMesh.name, source.name, sourceGeometry)
             );
             disposableMats.push(converted);
             return converted;
