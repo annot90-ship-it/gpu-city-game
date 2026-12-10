@@ -199,6 +199,7 @@ export class CharacterAssetRegistry {
     if (!asset) {
       throw new Error(`3D-модель «${id}» не загружена`);
     }
+    // Clone only the skinned scene graph: cached geometry, materials, and textures stay shared.
     const cloned = SkeletonUtils.clone(asset.template);
     const mixer = new THREE.AnimationMixer(cloned);
     const actions = new Map<string, THREE.AnimationAction>();
