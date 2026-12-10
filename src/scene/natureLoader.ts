@@ -41,27 +41,30 @@ interface NatureSpec {
   sinkRatio: number;
 }
 
+const NATURE_RAW_BASE_URL =
+  'https://raw.githubusercontent.com/annot90-ship-it/-/main/%D0%94%D0%B5%D1%80%D0%B5%D0%B2%D1%8C%D1%8F%20%D0%B8%20%D1%82%D1%80%D0%B0%D0%B2%D0%B0/';
+
 const NATURE_SPECS: NatureSpec[] = [
-  { id: 'CommonTree_1', url: '/assets/nature/CommonTree_1.fbx', targetHeight: 6.4, sinkRatio: 0.04 },
-  { id: 'CommonTree_2', url: '/assets/nature/CommonTree_2.fbx', targetHeight: 6.8, sinkRatio: 0.04 },
-  { id: 'CommonTree_3', url: '/assets/nature/CommonTree_3.fbx', targetHeight: 7.2, sinkRatio: 0.04 },
-  { id: 'DeadTree_1', url: '/assets/nature/DeadTree_1.fbx', targetHeight: 6.8, sinkRatio: 0.05 },
-  { id: 'DeadTree_2', url: '/assets/nature/DeadTree_2.fbx', targetHeight: 7.4, sinkRatio: 0.05 },
-  { id: 'TwistedTree_1', url: '/assets/nature/TwistedTree_1.fbx', targetHeight: 7.5, sinkRatio: 0.04 },
-  { id: 'TwistedTree_2', url: '/assets/nature/TwistedTree_2.fbx', targetHeight: 7.8, sinkRatio: 0.04 },
-  { id: 'Pine_1', url: '/assets/nature/Pine_1.fbx', targetHeight: 6.6, sinkRatio: 0.04 },
-  { id: 'Pine_2', url: '/assets/nature/Pine_2.fbx', targetHeight: 6.8, sinkRatio: 0.04 },
-  { id: 'Pine_3', url: '/assets/nature/Pine_3.fbx', targetHeight: 7.0, sinkRatio: 0.04 },
-  { id: 'Bush_Common', url: '/assets/nature/Bush_Common.fbx', targetHeight: 1.35, sinkRatio: 0.14 },
-  { id: 'Bush_Common_Flowers', url: '/assets/nature/Bush_Common_Flowers.fbx', targetHeight: 1.4, sinkRatio: 0.14 },
-  { id: 'Grass_Common_Short', url: '/assets/nature/Grass_Common_Short.fbx', targetHeight: 0.72, sinkRatio: 0.05 },
-  { id: 'Grass_Common_Tall', url: '/assets/nature/Grass_Common_Tall.fbx', targetHeight: 1.05, sinkRatio: 0.05 },
-  { id: 'Grass_Wispy_Tall', url: '/assets/nature/Grass_Wispy_Tall.fbx', targetHeight: 1.0, sinkRatio: 0.05 },
-  { id: 'Fern_1', url: '/assets/nature/Fern_1.fbx', targetHeight: 1.15, sinkRatio: 0.09 },
-  { id: 'Flower_3_Group', url: '/assets/nature/Flower_3_Group.fbx', targetHeight: 0.82, sinkRatio: 0.05 },
-  { id: 'Mushroom_Common', url: '/assets/nature/Mushroom_Common.fbx', targetHeight: 0.65, sinkRatio: 0.06 },
-  { id: 'Rock_Medium_1', url: '/assets/nature/Rock_Medium_1.fbx', targetHeight: 1.75, sinkRatio: 0.16 },
-  { id: 'Rock_Medium_2', url: '/assets/nature/Rock_Medium_2.fbx', targetHeight: 1.65, sinkRatio: 0.12 },
+  { id: 'CommonTree_1', url: `${NATURE_RAW_BASE_URL}CommonTree_1.fbx`, targetHeight: 6.4, sinkRatio: 0.04 },
+  { id: 'CommonTree_2', url: `${NATURE_RAW_BASE_URL}CommonTree_2.fbx`, targetHeight: 6.8, sinkRatio: 0.04 },
+  { id: 'CommonTree_3', url: `${NATURE_RAW_BASE_URL}CommonTree_3.fbx`, targetHeight: 7.2, sinkRatio: 0.04 },
+  { id: 'DeadTree_1', url: `${NATURE_RAW_BASE_URL}DeadTree_1.fbx`, targetHeight: 6.8, sinkRatio: 0.05 },
+  { id: 'DeadTree_2', url: `${NATURE_RAW_BASE_URL}DeadTree_2.fbx`, targetHeight: 7.4, sinkRatio: 0.05 },
+  { id: 'TwistedTree_1', url: `${NATURE_RAW_BASE_URL}TwistedTree_1.fbx`, targetHeight: 7.5, sinkRatio: 0.04 },
+  { id: 'TwistedTree_2', url: `${NATURE_RAW_BASE_URL}TwistedTree_2.fbx`, targetHeight: 7.8, sinkRatio: 0.04 },
+  { id: 'Pine_1', url: `${NATURE_RAW_BASE_URL}Pine_1.fbx`, targetHeight: 6.6, sinkRatio: 0.04 },
+  { id: 'Pine_2', url: `${NATURE_RAW_BASE_URL}Pine_2.fbx`, targetHeight: 6.8, sinkRatio: 0.04 },
+  { id: 'Pine_3', url: `${NATURE_RAW_BASE_URL}Pine_3.fbx`, targetHeight: 7.0, sinkRatio: 0.04 },
+  { id: 'Bush_Common', url: `${NATURE_RAW_BASE_URL}Bush_Common.fbx`, targetHeight: 1.35, sinkRatio: 0.14 },
+  { id: 'Bush_Common_Flowers', url: `${NATURE_RAW_BASE_URL}Bush_Common_Flowers.fbx`, targetHeight: 1.4, sinkRatio: 0.14 },
+  { id: 'Grass_Common_Short', url: `${NATURE_RAW_BASE_URL}Grass_Common_Short.fbx`, targetHeight: 0.72, sinkRatio: 0.05 },
+  { id: 'Grass_Common_Tall', url: `${NATURE_RAW_BASE_URL}Grass_Common_Tall.fbx`, targetHeight: 1.05, sinkRatio: 0.05 },
+  { id: 'Grass_Wispy_Tall', url: `${NATURE_RAW_BASE_URL}Grass_Wispy_Tall.fbx`, targetHeight: 1.0, sinkRatio: 0.05 },
+  { id: 'Fern_1', url: `${NATURE_RAW_BASE_URL}Fern_1.fbx`, targetHeight: 1.15, sinkRatio: 0.09 },
+  { id: 'Flower_3_Group', url: `${NATURE_RAW_BASE_URL}Flower_3_Group.fbx`, targetHeight: 0.82, sinkRatio: 0.05 },
+  { id: 'Mushroom_Common', url: `${NATURE_RAW_BASE_URL}Mushroom_Common.fbx`, targetHeight: 0.65, sinkRatio: 0.06 },
+  { id: 'Rock_Medium_1', url: `${NATURE_RAW_BASE_URL}Rock_Medium_1.fbx`, targetHeight: 1.75, sinkRatio: 0.16 },
+  { id: 'Rock_Medium_2', url: `${NATURE_RAW_BASE_URL}Rock_Medium_2.fbx`, targetHeight: 1.65, sinkRatio: 0.12 },
 ];
 
 /**
@@ -291,6 +294,7 @@ export function buildNaturePlacements(
 
 export interface NatureRuntimeHandle {
   updateVisibleZone: (playerZone: number) => void;
+  resolveObstacleCollision: (position: THREE.Vector3, entityRadius: number) => boolean;
   dispose: () => void;
 }
 
@@ -325,10 +329,20 @@ export function loadNatureAsync(
   const loader = new FBXLoader();
   const dummy = new THREE.Object3D();
 
+  const loadFbx = (url: string): Promise<THREE.Group> =>
+    new Promise((resolve, reject) => {
+      loader.load(
+        url,
+        (object) => resolve(object),
+        undefined,
+        (error) => reject(error)
+      );
+    });
+
   Promise.all(
     NATURE_SPECS.map(async (spec) => {
       try {
-        const obj = await loader.loadAsync(spec.url);
+        const obj = await loadFbx(spec.url);
         if (disposed) return;
 
         let foundMesh: THREE.Mesh | null = null;
@@ -403,6 +417,34 @@ export function loadNatureAsync(
     })
   );
 
+  const blockingPlacements = placements.filter((placement) => placement.colliderRadius > 0);
+  const resolveObstacleCollision = (
+    position: THREE.Vector3,
+    entityRadius: number
+  ): boolean => {
+    let collided = false;
+    // Два прохода позволяют корректно раздвинуть позицию даже рядом с несколькими деревьями.
+    for (let pass = 0; pass < 2; pass++) {
+      for (const obstacle of blockingPlacements) {
+        const minDistance = entityRadius + obstacle.colliderRadius;
+        let dx = position.x - obstacle.x;
+        let dz = position.z - obstacle.z;
+        let distance = Math.hypot(dx, dz);
+        if (distance >= minDistance) continue;
+        if (distance < 0.0001) {
+          dx = 1;
+          dz = 0;
+          distance = 1;
+        }
+        const push = minDistance - distance;
+        position.x += (dx / distance) * push;
+        position.z += (dz / distance) * push;
+        collided = true;
+      }
+    }
+    return collided;
+  };
+
   return {
     updateVisibleZone: (playerZone: number) => {
       const zCenter = Math.max(1, Math.min(6, playerZone));
@@ -410,6 +452,7 @@ export function loadNatureAsync(
         g.visible = Math.abs(zoneId - zCenter) <= 1;
       });
     },
+    resolveObstacleCollision,
     dispose: () => {
       disposed = true;
       disposableGeos.forEach((g) => g.dispose());

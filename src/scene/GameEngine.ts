@@ -31,6 +31,17 @@ import {
 } from './lootAndTalents';
 import { MobFactory, MobRigNodes } from './mobFactory';
 import { CharacterAssetRegistry } from './modelLoader';
+import {
+  FBX_MOB_DEFS,
+  FbxMobRegistry,
+  getFbxMobVariant,
+  SpawnedFbxMob,
+} from './fbxMobRegistry';
+import {
+  buildNaturePlacements,
+  loadNatureAsync,
+  NatureRuntimeHandle,
+} from './natureLoader';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 import { soundSynth } from './audio';
 import {
@@ -98,6 +109,7 @@ interface MobActor {
   name: string;
   root: THREE.Group;
   rig: MobRigNodes;
+  fbxMob: SpawnedFbxMob | null;
   ringMesh: THREE.Mesh;
   homeX: number;
   homeZ: number;
@@ -355,6 +367,8 @@ export class GameEngine {
   private arenaEnv: ArenaEnvironmentHandle;
   private registry = new CharacterAssetRegistry();
   private mobFactory = new MobFactory();
+  private fbxMobRegistry = new FbxMobRegistry();
+  private natureRuntime: NatureRuntimeHandle | null = null;
 
   private arenaGroup = new THREE.Group();
   private inspectorGroup = new THREE.Group();
@@ -761,23 +775,25 @@ export class GameEngine {
   }
 
   private async bootAssets() {
+    const characterAssetCount = Object.keys(MODEL_SPECS).length;
+    const totalAssetCount = characterAssetCount + FBX_MOB_DEFS.length;
     try {
       this.onLoading({
         ready: false,
         progress: 0,
         loadedCount: 0,
-        totalCount: 5,
+        totalCount: totalAssetCount,
         error: null,
       });
       await this.registry.loadAll(
         true,
-        (loaded, total) => {
+        (loaded) => {
           if (this.destroyed) return;
           this.onLoading({
             ready: false,
-            progress: Math.round((loaded / total) * 100),
+            progress: Math.round((loaded / totalAssetCount) * 100),
             loadedCount: loaded,
-            totalCount: total,
+            totalCount: totalAssetCount,
             error: null,
           });
         },
@@ -785,14 +801,39 @@ export class GameEngine {
       );
       if (this.destroyed) return;
 
+      await this.fbxMobRegistry.loadAll(
+        (loaded) => {
+          if (this.destroyed) return;
+          const completed = characterAssetCount + loaded;
+          this.onLoading({
+            ready: false,
+            progress: Math.round((completed / totalAssetCount) * 100),
+            loadedCount: completed,
+            totalCount: totalAssetCount,
+            error: null,
+          });
+        },
+        this.textures.toonGradient
+      );
+      if (this.destroyed) return;
+
+      // Коллайдеры растительности доступны сразу; сами FBX-экземпляры дорисуются
+      // асинхронно и не блокируют запуск игровой симуляции.
+      this.natureRuntime = loadNatureAsync(
+        this.arenaGroup,
+        buildNaturePlacements(groundHeightAt),
+        this.textures.toonGradient
+      );
+      this.natureRuntime.updateVisibleZone(1);
+
       this.setupArenaInitial();
       this.loadInspectorSubject(this.inspectorSubject);
 
       this.onLoading({
         ready: true,
         progress: 100,
-        loadedCount: 5,
-        totalCount: 5,
+        loadedCount: totalAssetCount,
+        totalCount: totalAssetCount,
         error: null,
       });
 
@@ -811,7 +852,7 @@ export class GameEngine {
         ready: false,
         progress: 0,
         loadedCount: 0,
-        totalCount: 5,
+        totalCount: totalAssetCount,
         error: msg,
       });
     }
@@ -1002,6 +1043,19 @@ export class GameEngine {
     return Math.max(c, (n + s + e + w) * 0.25) + 0.02;
   }
 
+  private resolveWorldObstacleCollision(
+    position: THREE.Vector3,
+    entityRadius: number
+  ): boolean {
+    const environmentCollision = this.arenaEnv.resolveObstacleCollision(
+      position,
+      entityRadius
+    );
+    const natureCollision =
+      this.natureRuntime?.resolveObstacleCollision(position, entityRadius) || false;
+    return environmentCollision || natureCollision;
+  }
+
   private createMobEntity(
     typeId: MobTypeId,
     tier: MobTier,
@@ -1012,10 +1066,22 @@ export class GameEngine {
     const spec = MOB_SPEC_MAP[typeId];
     const tierSpec = MOB_TIER_SPECS[tier];
     const rig = this.mobFactory.createMob(typeId, tier);
+    const variantId = getFbxMobVariant(typeId, tier, Math.random());
+    const fbxMob = this.fbxMobRegistry.spawnInstance(variantId, tier);
 
-    // Сдвигаем точку спавна, если рядом оказался камень или шпиль пустоши
+    if (fbxMob) {
+      // Оставляем прежний rig как совместимый контейнер для игровой логики,
+      // но скрываем процедурную заглушку и показываем реальную FBX-модель.
+      rig.root.scale.setScalar(1);
+      rig.root.children.forEach((child) => {
+        child.visible = false;
+      });
+      rig.root.add(fbxMob.root);
+    }
+
+    // Сдвигаем точку спавна, если рядом оказался камень, дерево или шпиль пустоши.
     _v1.set(x, 0, z);
-    this.arenaEnv.resolveObstacleCollision(_v1, 0.75 * tierSpec.scaleMult);
+    this.resolveWorldObstacleCollision(_v1, 0.75 * tierSpec.scaleMult);
     const spawnX = _v1.x;
     const spawnZ = _v1.z;
 
@@ -1047,12 +1113,18 @@ export class GameEngine {
 
     const maxHp = Math.round(spec.baseHp * tierSpec.hpMult);
     const damage = Math.round(spec.damage * tierSpec.dmgMult);
-    const displayName =
-      tier === 'boss'
-        ? spec.bossTitle
+    const modelLabel = fbxMob ? this.fbxMobRegistry.getLabel(variantId) : undefined;
+    const displayName = modelLabel
+      ? tier === 'boss'
+        ? modelLabel
         : tier === 'miniboss'
-        ? spec.miniBossTitle
-        : `${tierSpec.label} ${spec.name.toLowerCase()}`;
+        ? `Мини-босс: ${modelLabel}`
+        : `${tierSpec.label} ${modelLabel.toLowerCase()}`
+      : tier === 'boss'
+      ? spec.bossTitle
+      : tier === 'miniboss'
+      ? spec.miniBossTitle
+      : `${tierSpec.label} ${spec.name.toLowerCase()}`;
 
     return {
       id: `mob_${typeId}_${tier}_${this.nextEntitySeq++}`,
@@ -1062,6 +1134,7 @@ export class GameEngine {
       name: displayName,
       root,
       rig,
+      fbxMob,
       ringMesh,
       homeX: spawnX,
       homeZ: spawnZ,
@@ -1089,7 +1162,6 @@ export class GameEngine {
       walkPhase: Math.random() * Math.PI * 2,
     };
   }
-
   private playAllyClip(
     actor: AllyActor,
     clipName: string,
@@ -1130,6 +1202,7 @@ export class GameEngine {
   }
 
   private destroyMob(mob: MobActor) {
+    mob.fbxMob?.mixer.stopAllAction();
     this.arenaGroup.remove(mob.root);
     (mob.ringMesh.material as THREE.Material).dispose();
   }
@@ -2407,7 +2480,7 @@ export class GameEngine {
       actor.root.position.x *= s;
       actor.root.position.z *= s;
     }
-    this.arenaEnv.resolveObstacleCollision(actor.root.position, 0.52);
+    this.resolveWorldObstacleCollision(actor.root.position, 0.52);
     actor.root.position.y = this.getGroundedEntityY(
       actor.root.position.x,
       actor.root.position.z,
@@ -2438,6 +2511,20 @@ export class GameEngine {
   }
 
   private animateMobPose(mob: MobActor, isMoving: boolean, dt: number) {
+    if (mob.fbxMob) {
+      mob.attackAnimTimer = Math.max(0, mob.attackAnimTimer - dt);
+      const nextState = mob.hitFlashTimer > 0
+        ? 'hit'
+        : mob.attackAnimTimer > 0
+        ? 'attack'
+        : isMoving
+        ? 'move'
+        : 'idle';
+      this.fbxMobRegistry.playState(mob.fbxMob, nextState);
+      mob.fbxMob.mixer.update(dt);
+      return;
+    }
+
     const damp = Math.min(1, dt * 14);
     const baseBodyY = mob.typeId === 'mountain_dragon' ? 0.72 : 0.62;
 
@@ -2564,6 +2651,7 @@ export class GameEngine {
       : 0;
     const playerInSafeZone = playerRadius <= SAFE_ZONE_RADIUS;
     const playerZone = getZoneInfoByRadius(playerRadius).level;
+    this.natureRuntime?.updateVisibleZone(playerZone);
 
     // 1. Движение Некроманта клавишами (WASD / Стрелки + Shift, Пробел — прыжок)
     if (player) {
@@ -2618,7 +2706,7 @@ export class GameEngine {
             player.root.position.z *= s;
           }
           // Физика камней, шпилей и колонн святилища — пройти сквозь них нельзя
-          this.arenaEnv.resolveObstacleCollision(player.root.position, 0.58);
+          this.resolveWorldObstacleCollision(player.root.position, 0.58);
 
           const targetYaw = Math.atan2(nx, nz);
           player.yaw +=
@@ -2807,6 +2895,10 @@ export class GameEngine {
 
       if (mob.dead) {
         mob.root.visible = nearZone && distToPlayer <= visRadius;
+        if (mob.fbxMob && mob.root.visible) {
+          this.fbxMobRegistry.playState(mob.fbxMob, 'death');
+          mob.fbxMob.mixer.update(dt);
+        }
         mob.respawnTimer -= dt;
         if (mob.respawnTimer <= 0) {
           mob.dead = false;
@@ -2822,6 +2914,9 @@ export class GameEngine {
           );
           mob.rig.root.rotation.x = 0;
           mob.rig.root.position.y = 0;
+          if (mob.fbxMob) {
+            this.fbxMobRegistry.playState(mob.fbxMob, 'idle');
+          }
           mob.ringMesh.visible = true;
         }
         continue;
@@ -2930,7 +3025,7 @@ export class GameEngine {
 
             const mobBodyRad = 0.56 * MOB_TIER_SPECS[mob.tier].scaleMult;
             // Запрет прохода сквозь камни и шпили
-            this.arenaEnv.resolveObstacleCollision(mob.root.position, mobBodyRad);
+            this.resolveWorldObstacleCollision(mob.root.position, mobBodyRad);
 
             // Мягкое отталкивание от цели, чтобы моб не заходил в текстуры игрока/скелетов
             const minBodySep = mobBodyRad + 0.52;
@@ -2969,7 +3064,7 @@ export class GameEngine {
           mob.root.position.z += (dz / dHome) * step;
 
           const mobBodyRad = 0.56 * MOB_TIER_SPECS[mob.tier].scaleMult;
-          this.arenaEnv.resolveObstacleCollision(mob.root.position, mobBodyRad);
+          this.resolveWorldObstacleCollision(mob.root.position, mobBodyRad);
 
           mob.root.position.y = this.getGroundedEntityY(
             mob.root.position.x,
@@ -3636,6 +3731,8 @@ export class GameEngine {
     this.clearArenaActors();
     this.clearInspectorObjects();
     this.orbitControls.dispose();
+    this.natureRuntime?.dispose();
+    this.fbxMobRegistry.dispose();
     this.arenaEnv.dispose();
     this.mobFactory.dispose();
     this.textures.dispose();

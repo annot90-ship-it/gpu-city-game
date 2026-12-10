@@ -5,18 +5,21 @@ import { MobTier, MobTypeId } from '../types/game';
 import { MOB_TIER_SPECS } from './constants';
 
 export type FbxMobVariantId =
-  | 'zone1_orc'
-  | 'zone2_demon'
-  | 'zone3_bog'
-  | 'zone4_golem'
-  | 'zone5_dragon'
-  | 'zone6_squidle'
-  | 'boss_bluedemon'
-  | 'boss_orc_skull'
-  | 'boss_ghost_skull'
-  | 'boss_dragon'
-  | 'boss_glub'
-  | 'boss_yeti';
+  | 'bunny'
+  | 'frog'
+  | 'birb'
+  | 'mushroom_king'
+  | 'cactoro'
+  | 'tribal'
+  | 'dino'
+  | 'orc'
+  | 'orc_skull'
+  | 'yeti'
+  | 'blue_demon'
+  | 'ninja'
+  | 'alien'
+  | 'demon'
+  | 'fish';
 
 export interface FbxMobDef {
   id: FbxMobVariantId;
@@ -24,117 +27,81 @@ export interface FbxMobDef {
   labelRu: string;
   targetHeight: number;
   hoverOffset: number;
+  rotationY: number;
 }
 
-export const ZONE_FBX_VARIANT: Record<MobTypeId, FbxMobVariantId> = {
-  steppe_beast: 'zone1_orc',
-  wasteland_demon: 'zone2_demon',
-  bog_crawler: 'zone3_bog',
-  crag_golem: 'zone4_golem',
-  mountain_dragon: 'zone5_dragon',
-  coastal_reaver: 'zone6_squidle',
+interface ZoneFbxVariants {
+  normal: FbxMobVariantId[];
+  boss: FbxMobVariantId;
+}
+
+/**
+ * В игре шесть радиальных биомов: лес, пустошь, болотная вода,
+ * предгорья, заснеженные горы и берег. Модель босса выбирается по биому,
+ * а обычные мобы внутри биома распределяются из указанного набора.
+ */
+export const ZONE_FBX_VARIANTS: Record<MobTypeId, ZoneFbxVariants> = {
+  steppe_beast: {
+    normal: ['bunny', 'frog', 'birb'],
+    boss: 'mushroom_king',
+  },
+  wasteland_demon: {
+    normal: ['cactoro', 'tribal', 'dino', 'orc'],
+    boss: 'orc_skull',
+  },
+  bog_crawler: {
+    normal: ['fish'],
+    boss: 'fish',
+  },
+  crag_golem: {
+    normal: ['ninja', 'alien'],
+    boss: 'demon',
+  },
+  mountain_dragon: {
+    normal: ['yeti', 'blue_demon', 'ninja', 'alien'],
+    boss: 'demon',
+  },
+  coastal_reaver: {
+    normal: ['fish'],
+    boss: 'fish',
+  },
 };
 
-export const BOSS_FBX_POOL: { variantId: FbxMobVariantId; typeId: MobTypeId }[] = [
-  { variantId: 'boss_bluedemon', typeId: 'wasteland_demon' },
-  { variantId: 'boss_orc_skull', typeId: 'steppe_beast' },
-  { variantId: 'boss_yeti', typeId: 'crag_golem' },
-  { variantId: 'boss_ghost_skull', typeId: 'coastal_reaver' },
-  { variantId: 'boss_dragon', typeId: 'mountain_dragon' },
-  { variantId: 'boss_glub', typeId: 'bog_crawler' },
-  { variantId: 'zone1_orc', typeId: 'steppe_beast' },
-  { variantId: 'zone2_demon', typeId: 'wasteland_demon' },
-  { variantId: 'zone3_bog', typeId: 'bog_crawler' },
-  { variantId: 'zone4_golem', typeId: 'crag_golem' },
-  { variantId: 'zone5_dragon', typeId: 'mountain_dragon' },
-  { variantId: 'zone6_squidle', typeId: 'coastal_reaver' },
-];
+export function getFbxMobVariant(
+  typeId: MobTypeId,
+  tier: MobTier,
+  roll = Math.random()
+): FbxMobVariantId {
+  const zone = ZONE_FBX_VARIANTS[typeId];
+  if (tier === 'boss' || tier === 'miniboss') {
+    return zone.boss;
+  }
+  const index = Math.min(
+    zone.normal.length - 1,
+    Math.max(0, Math.floor(roll * zone.normal.length))
+  );
+  return zone.normal[index] || zone.boss;
+}
+
+const MONSTER_RAW_BASE_URL =
+  'https://raw.githubusercontent.com/annot90-ship-it/-/main/';
 
 export const FBX_MOB_DEFS: FbxMobDef[] = [
-  {
-    id: 'zone1_orc',
-    url: '/assets/monsters/Orc.fbx',
-    labelRu: 'Орк предгорий',
-    targetHeight: 1.95,
-    hoverOffset: 0,
-  },
-  {
-    id: 'zone2_demon',
-    url: '/assets/monsters/Flying_Demon.fbx',
-    labelRu: 'Демон пустоши',
-    targetHeight: 2.05,
-    hoverOffset: 0.36,
-  },
-  {
-    id: 'zone3_bog',
-    url: '/assets/monsters/GreenSpikyBlob.fbx',
-    labelRu: 'Болотный шипастик',
-    targetHeight: 1.85,
-    hoverOffset: 0,
-  },
-  {
-    id: 'zone4_golem',
-    url: '/assets/monsters/Goleling_Evolved.fbx',
-    labelRu: 'Рунный голем',
-    targetHeight: 2.1,
-    hoverOffset: 0.34,
-  },
-  {
-    id: 'zone5_dragon',
-    url: '/assets/monsters/Dragon_Evolved.fbx',
-    labelRu: 'Горный дракон',
-    targetHeight: 2.2,
-    hoverOffset: 0.4,
-  },
-  {
-    id: 'zone6_squidle',
-    url: '/assets/monsters/Squidle.fbx',
-    labelRu: 'Морской спрут',
-    targetHeight: 2.1,
-    hoverOffset: 0.38,
-  },
-  {
-    id: 'boss_bluedemon',
-    url: '/assets/monsters/BlueDemon.fbx',
-    labelRu: 'Синий Архидемон',
-    targetHeight: 2.18,
-    hoverOffset: 0,
-  },
-  {
-    id: 'boss_orc_skull',
-    url: '/assets/monsters/Orc_Skull.fbx',
-    labelRu: 'Вождь Черепов',
-    targetHeight: 2.12,
-    hoverOffset: 0,
-  },
-  {
-    id: 'boss_yeti',
-    url: '/assets/monsters/Yeti.fbx',
-    labelRu: 'Древний Йети',
-    targetHeight: 2.2,
-    hoverOffset: 0,
-  },
-  {
-    id: 'boss_ghost_skull',
-    url: '/assets/monsters/Ghost_Skull.fbx',
-    labelRu: 'Призрачный Лорд',
-    targetHeight: 2.1,
-    hoverOffset: 0.42,
-  },
-  {
-    id: 'boss_dragon',
-    url: '/assets/monsters/Dragon.fbx',
-    labelRu: 'Дракон прибоя',
-    targetHeight: 2.0,
-    hoverOffset: 0.38,
-  },
-  {
-    id: 'boss_glub',
-    url: '/assets/monsters/Glub_Evolved.fbx',
-    labelRu: 'Левиафан глубин',
-    targetHeight: 2.05,
-    hoverOffset: 0.36,
-  },
+  { id: 'bunny', url: `${MONSTER_RAW_BASE_URL}Bunny.fbx`, labelRu: 'Кролик', targetHeight: 1.35, hoverOffset: 0, rotationY: 0 },
+  { id: 'frog', url: `${MONSTER_RAW_BASE_URL}Frog.fbx`, labelRu: 'Лягушка', targetHeight: 1.3, hoverOffset: 0, rotationY: 0 },
+  { id: 'birb', url: `${MONSTER_RAW_BASE_URL}Birb.fbx`, labelRu: 'Птиц', targetHeight: 1.25, hoverOffset: 0, rotationY: 0 },
+  { id: 'mushroom_king', url: `${MONSTER_RAW_BASE_URL}MushroomKing.fbx`, labelRu: 'Король грибов', targetHeight: 2.6, hoverOffset: 0, rotationY: 0 },
+  { id: 'cactoro', url: `${MONSTER_RAW_BASE_URL}Cactoro.fbx`, labelRu: 'Какторо', targetHeight: 1.7, hoverOffset: 0, rotationY: 0 },
+  { id: 'tribal', url: `${MONSTER_RAW_BASE_URL}Tribal.fbx`, labelRu: 'Племенной воин', targetHeight: 1.8, hoverOffset: 0, rotationY: 0 },
+  { id: 'dino', url: `${MONSTER_RAW_BASE_URL}Dino.fbx`, labelRu: 'Динозавр', targetHeight: 2.0, hoverOffset: 0, rotationY: 0 },
+  { id: 'orc', url: `${MONSTER_RAW_BASE_URL}Orc.fbx`, labelRu: 'Орк', targetHeight: 2.1, hoverOffset: 0, rotationY: 0 },
+  { id: 'orc_skull', url: `${MONSTER_RAW_BASE_URL}Orc_Skull.fbx`, labelRu: 'Орк-череп', targetHeight: 2.5, hoverOffset: 0, rotationY: 0 },
+  { id: 'yeti', url: `${MONSTER_RAW_BASE_URL}Yeti.fbx`, labelRu: 'Йети', targetHeight: 2.3, hoverOffset: 0, rotationY: 0 },
+  { id: 'blue_demon', url: `${MONSTER_RAW_BASE_URL}BlueDemon.fbx`, labelRu: 'Синий демон', targetHeight: 2.15, hoverOffset: 0, rotationY: 0 },
+  { id: 'ninja', url: `${MONSTER_RAW_BASE_URL}Ninja.fbx`, labelRu: 'Ниндзя', targetHeight: 1.8, hoverOffset: 0, rotationY: 0 },
+  { id: 'alien', url: `${MONSTER_RAW_BASE_URL}Alien.fbx`, labelRu: 'Пришелец', targetHeight: 1.7, hoverOffset: 0, rotationY: 0 },
+  { id: 'demon', url: `${MONSTER_RAW_BASE_URL}Demon.fbx`, labelRu: 'Демон вершин', targetHeight: 2.65, hoverOffset: 0, rotationY: 0 },
+  { id: 'fish', url: `${MONSTER_RAW_BASE_URL}Fish.fbx`, labelRu: 'Рыба-хищник', targetHeight: 1.25, hoverOffset: 0.04, rotationY: 0 },
 ];
 
 export interface LoadedFbxMobAsset {
@@ -157,6 +124,17 @@ export interface SpawnedFbxMob {
   hitAction: THREE.AnimationAction | null;
   deathAction: THREE.AnimationAction | null;
   activeState: 'idle' | 'move' | 'attack' | 'hit' | 'death';
+}
+
+function loadFbx(loader: FBXLoader, url: string): Promise<THREE.Group> {
+  return new Promise((resolve, reject) => {
+    loader.load(
+      url,
+      (object) => resolve(object),
+      undefined,
+      (error) => reject(error)
+    );
+  });
 }
 
 function findClip(
@@ -198,7 +176,8 @@ export class FbxMobRegistry {
     await Promise.all(
       FBX_MOB_DEFS.map(async (def) => {
         try {
-          const obj = await loader.loadAsync(def.url);
+          const obj = await loadFbx(loader, def.url);
+          obj.rotation.y = def.rotationY;
           obj.traverse((child) => {
             if ((child as THREE.Mesh).isMesh) {
               const mesh = child as THREE.Mesh;
@@ -207,7 +186,6 @@ export class FbxMobRegistry {
               mesh.receiveShadow = false;
 
               const toToon = (m: THREE.Material): THREE.Material => {
-                if (!m) return m;
                 const anyMat = m as THREE.MeshPhongMaterial;
                 const tex = anyMat.map || null;
                 const col = anyMat.color
@@ -258,7 +236,6 @@ export class FbxMobRegistry {
           wrapper.add(obj);
 
           const rawClips = obj.animations || [];
-          // Убираем смещение корневых костей конечностей, оставляя только вращения
           const clips = rawClips.map((clip) => {
             const tracks = clip.tracks.filter((tr) => {
               const lower = tr.name.toLowerCase();
@@ -278,11 +255,15 @@ export class FbxMobRegistry {
             findClip(clips, ['flying_idle', 'idle']) || clips[0] || null;
           const moveClip =
             findClip(clips, ['run', 'fast_flying', 'walk']) || idleClip;
-          const attackClip =
-            findClip(clips, ['headbutt', 'bite_front', 'punch', 'weapon']) ||
-            null;
-          const hitClip = findClip(clips, ['hitreact', 'hitrecieve', 'hit']) || null;
-          const deathClip = findClip(clips, ['death']) || null;
+          const attackClip = findClip(clips, [
+            'headbutt',
+            'bite_front',
+            'punch',
+            'weapon',
+            'attack',
+          ]);
+          const hitClip = findClip(clips, ['hitreact', 'hitrecieve', 'hit']);
+          const deathClip = findClip(clips, ['death']);
 
           this.assets.set(def.id, {
             def,
@@ -295,6 +276,7 @@ export class FbxMobRegistry {
             allClips: clips,
           });
         } catch (err) {
+          // Ошибка одной модели не останавливает загрузку остальных мобов.
           console.warn(`Не удалось загрузить FBX-модель ${def.url}:`, err);
         } finally {
           finished++;
@@ -328,11 +310,7 @@ export class FbxMobRegistry {
         this.crownGeo,
         tier === 'boss' ? this.bossCrownMat : this.miniCrownMat
       );
-      crown.position.set(
-        0,
-        asset.def.targetHeight + asset.def.hoverOffset + 0.35,
-        0
-      );
+      crown.position.set(0, asset.def.targetHeight + 0.35, 0);
       cloned.add(crown);
     }
 
@@ -349,15 +327,13 @@ export class FbxMobRegistry {
       return act;
     };
 
-    const idleAction = makeAct(asset.idleClip, false);
-    const moveAction = makeAct(asset.moveClip, false);
+    const idleAction = makeAct(asset.idleClip);
+    const moveAction = makeAct(asset.moveClip);
     const attackAction = makeAct(asset.attackClip, true);
     const hitAction = makeAct(asset.hitClip, true);
     const deathAction = makeAct(asset.deathClip, true);
 
-    if (idleAction) {
-      idleAction.play();
-    }
+    idleAction?.play();
 
     return {
       root: cloned,
@@ -375,9 +351,9 @@ export class FbxMobRegistry {
     mob: SpawnedFbxMob,
     nextState: SpawnedFbxMob['activeState']
   ) {
-    if (mob.activeState === nextState && nextState !== 'attack' && nextState !== 'hit') {
-      return;
-    }
+    // Не перезапускаем клип каждый кадр: иначе анимация не успевает проиграться.
+    if (mob.activeState === nextState) return;
+
     const getAct = (s: SpawnedFbxMob['activeState']) =>
       s === 'move'
         ? mob.moveAction
@@ -404,6 +380,21 @@ export class FbxMobRegistry {
     this.crownGeo.dispose();
     this.bossCrownMat.dispose();
     this.miniCrownMat.dispose();
+
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    for (const asset of this.assets.values()) {
+      asset.template.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          const mesh = child as THREE.Mesh;
+          geometries.add(mesh.geometry);
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach((material) => materials.add(material));
+        }
+      });
+    }
+    geometries.forEach((geometry) => geometry.dispose());
+    materials.forEach((material) => material.dispose());
     this.assets.clear();
   }
 }
