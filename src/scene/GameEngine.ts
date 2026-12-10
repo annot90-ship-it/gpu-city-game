@@ -2917,7 +2917,8 @@ export class GameEngine {
       ally.aiThinkTimer -= dt;
       if (ally.aiThinkTimer <= 0) {
         // Reset even while action-locked so a long cast cannot create a catch-up burst.
-        ally.aiThinkTimer = 0.15;
+        ally.aiThinkTimer += 0.15;
+        if (ally.aiThinkTimer <= 0) ally.aiThinkTimer = 0.15;
         if (ally.actionLockTimer <= 0) {
           this.thinkAlly(ally, playerInSafeZone);
         }
@@ -2983,11 +2984,12 @@ export class GameEngine {
             this.fbxMobRegistry.playState(mob.fbxMob, 'idle');
           }
           mob.ringMesh.visible = true;
+          mob.root.visible = isVisible;
         }
         continue;
       }
 
-      const isVisible = nearZone && distToPlayer <= mobRenderRadius;
+      // Visibility was already evaluated against the strict 45m active radius above.
       mob.root.visible = isVisible;
       const stepDt = dt;
 
