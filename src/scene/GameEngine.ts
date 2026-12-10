@@ -279,14 +279,22 @@ function createBlueSkullMesh(gradientMap?: THREE.DataTexture): THREE.Group {
 }
 
 function cloneBlueSkullMesh(template: THREE.Group): THREE.Group {
-  const cloned = template.clone(true) as THREE.Group;
+  // Object3D.clone JSON-copies userData; remove its circular Mesh references during the clone.
+  const templateFlames = template.userData.flames;
+  delete template.userData.flames;
+  let cloned: THREE.Group;
+  try {
+    cloned = template.clone(true) as THREE.Group;
+  } finally {
+    template.userData.flames = templateFlames;
+  }
+
   const flames: THREE.Mesh[] = [];
   cloned.traverse((child) => {
     if (child.userData.isProjectileFlame && (child as THREE.Mesh).isMesh) {
       flames.push(child as THREE.Mesh);
     }
   });
-  // Object3D.clone copies userData as JSON; restore the live mesh references.
   cloned.userData.flames = flames;
   return cloned;
 }
