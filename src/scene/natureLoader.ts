@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { createFbxStandardMaterial } from './fbxMaterials';
+import { createFbxLambertMaterial } from './fbxMaterials';
 
 export type NatureAssetId =
   | 'CommonTree_1'
@@ -447,8 +447,8 @@ export function loadNatureAsync(
           // Nature FBX assets use diffuse material colors/textures, not vertex-color multiplication.
           sourceGeometry.deleteAttribute('color');
 
-          const convertMaterial = (source: THREE.Material): THREE.MeshStandardMaterial => {
-            const converted = createFbxStandardMaterial(
+          const convertMaterial = (source: THREE.Material): THREE.MeshLambertMaterial => {
+            const converted = createFbxLambertMaterial(
               source,
               sourceGeometry,
               getNatureFallbackColor(spec.id, sourceMesh.name, source.name, sourceGeometry)

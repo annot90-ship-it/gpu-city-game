@@ -131,12 +131,14 @@ export class CharacterAssetRegistry {
           slot.add(xbow);
         }
 
-        // Убираем смещение (.position) костей конечностей в клипах, чтобы ноги не отрывались от таза при беге/ходьбе
+        // Keep Foot.L/Foot.R translation tracks: they drive the authored IK walk cycle.
+        // Removing them leaves the feet at rest while thigh/calf rotations continue,
+        // creating the visual "rubber leg" stretch. Other limb position tracks stay filtered.
         const cleanedClips = (gltf.animations || []).map((clip) => {
           const filteredTracks = clip.tracks.filter((track) => {
             const lower = track.name.toLowerCase();
             if (!lower.endsWith('.position')) return true;
-            return !/(upperleg|lowerleg|foot|toes|upperarm|lowerarm|hand|wrist)/.test(
+            return !/(upperleg|lowerleg|toes|upperarm|lowerarm|hand|wrist)/.test(
               lower
             );
           });
