@@ -6,8 +6,6 @@ type FbxMaterialProperties = THREE.Material & {
   emissive?: THREE.Color;
   emissiveMap?: THREE.Texture | null;
   emissiveIntensity?: number;
-  metalness?: number;
-  roughness?: number;
   alphaMap?: THREE.Texture | null;
   aoMap?: THREE.Texture | null;
   aoMapIntensity?: number;
@@ -22,51 +20,50 @@ type FbxMaterialProperties = THREE.Material & {
   wireframe?: boolean;
 };
 
-/** Raise very dark, untextured FBX tints without changing their hue. */
-function createLightDiffuseColor(sourceColor?: THREE.Color): THREE.Color {
-  const color = sourceColor?.clone() ?? new THREE.Color(0xffffff);
-  const maxChannel = Math.max(color.r, color.g, color.b);
+/** Use the authored diffuse tint unless the FBX left an effectively black fallback value. */
+function getDiffuseColor(
+  sourceColor: THREE.Color | undefined,
+  fallbackColor: THREE.ColorRepresentation
+): THREE.Color {
+  const color = sourceColor?.clone() ?? new THREE.Color(0x000000);
+  const brightness = color.r + color.g + color.b;
 
-  // FBX files sometimes contain a black fallback material rather than an authored diffuse tint.
-  if (!Number.isFinite(maxChannel) || maxChannel <= 0.025) {
-    return new THREE.Color(0xffffff);
-  }
-
-  const hsl = { h: 0, s: 0, l: 0 };
-  color.getHSL(hsl);
-  if (hsl.l < 0.42) {
-    color.setHSL(hsl.h, hsl.s, 0.42);
+  if (!Number.isFinite(brightness) || brightness < 0.15) {
+    return new THREE.Color(fallbackColor);
   }
   return color;
 }
 
-/** Convert FBX/Phong materials to predictable PBR materials without losing diffuse textures or tint. */
+/** Convert FBX/Phong materials to predictable PBR materials, preserving valid authored colors and maps. */
 export function createFbxStandardMaterial(
   source: THREE.Material,
-  _geometry?: THREE.BufferGeometry
+  _geometry?: THREE.BufferGeometry,
+  fallbackColor: THREE.ColorRepresentation = 0xffffff
 ): THREE.MeshStandardMaterial {
   const input = source as FbxMaterialProperties;
   const map = input.map ?? null;
   const emissiveMap = input.emissiveMap ?? null;
 
-  // Diffuse and emissive maps contain color data; normal/AO/roughness maps remain data textures.
   if (map) map.colorSpace = THREE.SRGBColorSpace;
   if (emissiveMap) emissiveMap.colorSpace = THREE.SRGBColorSpace;
 
   const color = map
     ? new THREE.Color(0xffffff)
-    : createLightDiffuseColor(input.color);
+    : getDiffuseColor(input.color, fallbackColor);
+  const emissive = input.emissive?.clone() ?? new THREE.Color(0x000000);
+  if (emissive.r + emissive.g + emissive.b < 0.025 && !emissiveMap) {
+    emissive.copy(color).multiplyScalar(0.06);
+  }
 
-  return new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshStandardMaterial({
     name: source.name,
     color,
     map,
-    emissive: input.emissive?.clone() ?? new THREE.Color(0x000000),
+    emissive,
     emissiveMap,
-    emissiveIntensity: Math.max(input.emissiveIntensity ?? 0, 0.04),
+    emissiveIntensity: 0.15,
     metalness: 0.05,
-    roughness: 0.75,
-    // FBX vertex-color streams from some Quaternius/Mixamo exports are empty or black.
+    roughness: 0.8,
     vertexColors: false,
     alphaMap: input.alphaMap ?? null,
     aoMap: input.aoMap ?? null,
@@ -86,18 +83,23 @@ export function createFbxStandardMaterial(
     flatShading: input.flatShading ?? false,
     wireframe: input.wireframe ?? false,
   });
+  material.vertexColors = false;
+  return material;
 }
 
 /** Apply the same safe material conversion to every mesh in an FBX object. */
-export function normalizeFbxMeshMaterials(mesh: THREE.Mesh): void {
-  // The FBX diffuse material or its texture supplies the color; discard unreliable vertex tints.
+export function normalizeFbxMeshMaterials(
+  mesh: THREE.Mesh,
+  fallbackColor: THREE.ColorRepresentation = 0xffffff
+): void {
   mesh.geometry.deleteAttribute('color');
 
   const converted = new Map<THREE.Material, THREE.MeshStandardMaterial>();
   const convert = (source: THREE.Material): THREE.MeshStandardMaterial => {
     let result = converted.get(source);
     if (!result) {
-      result = createFbxStandardMaterial(source, mesh.geometry);
+      result = createFbxStandardMaterial(source, mesh.geometry, fallbackColor);
+      result.vertexColors = false;
       converted.set(source, result);
     }
     return result;

@@ -381,6 +381,7 @@ export class GameEngine {
   private hudEmitAccum = 0;
   private minimapEmitAccum = 0;
   private lastHoverCheck = 0;
+  private shadowRefreshAccum = 0;
 
   // Прокачка, мана, экипировка, инвентарь (30 + до 8 сумок босса)
   private playerLevel = 1;
@@ -502,7 +503,7 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.24;
-    this.renderer.setPixelRatio(1);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.setSize(
@@ -549,15 +550,18 @@ export class GameEngine {
     this.keyLight.castShadow = false;
     this.keyLight.shadow.mapSize.width = 1024;
     this.keyLight.shadow.mapSize.height = 1024;
-    this.keyLight.shadow.camera.near = 2;
-    this.keyLight.shadow.camera.far = 65;
-    const d = 24;
+    this.keyLight.shadow.camera.near = 1;
+    this.keyLight.shadow.camera.far = 260;
+    const d = 45;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
     this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.autoUpdate = false;
+    this.keyLight.shadow.needsUpdate = true;
     this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
 
     const rimLight = new THREE.DirectionalLight(0x56ccf2, 0.88);
     rimLight.position.set(-16, 12, -18);
@@ -667,9 +671,10 @@ export class GameEngine {
       this.keyLight.castShadow = false;
       this.arenaEnv.setShadowsEnabled(false);
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
       this.renderer.shadowMap.enabled = true;
       this.keyLight.castShadow = true;
+      this.keyLight.shadow.needsUpdate = true;
       this.arenaEnv.setShadowsEnabled(true);
     }
     this.updateWorldRenderDistance();
@@ -2892,14 +2897,14 @@ export class GameEngine {
       const nearZone = Math.abs(mob.level - playerZone) <= 1;
 
       // Keep the root on the real terrain height on every frame, even outside the active AI radius.
-      mob.root.position.y =
-        groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
+      mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
 
       if (mob.dead) {
         mob.root.visible = nearZone && distToPlayer <= mobRenderRadius;
         if (mob.fbxMob && mob.root.visible && distToPlayer <= activeSimRadius) {
           this.fbxMobRegistry.playState(mob.fbxMob, 'death');
           mob.fbxMob.mixer.update(dt);
+          mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
         }
         mob.respawnTimer -= dt;
         if (mob.respawnTimer <= 0) {
@@ -2911,7 +2916,7 @@ export class GameEngine {
           mob.slowTimer = 0;
           mob.root.position.set(
             mob.homeX,
-            this.getGroundedEntityY(mob.homeX, mob.homeZ, 0.4),
+            groundHeightAt(mob.homeX, mob.homeZ) + 0.02,
             mob.homeZ
           );
           mob.rig.root.rotation.x = 0;
@@ -2973,6 +2978,7 @@ export class GameEngine {
           }
         }
         this.animateMobPose(mob, false, stepDt);
+        mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
         continue;
       }
 
@@ -3038,11 +3044,7 @@ export class GameEngine {
               mob.root.position.z += tdz * push;
             }
 
-            mob.root.position.y = this.getGroundedEntityY(
-              mob.root.position.x,
-              mob.root.position.z,
-              0.4 * MOB_TIER_SPECS[mob.tier].scaleMult
-            );
+            mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
             const targetYaw = Math.atan2(dx, dz);
             mob.yaw +=
               normalizeAngleDiff(targetYaw, mob.yaw) * Math.min(1, stepDt * 8);
@@ -3066,11 +3068,7 @@ export class GameEngine {
           const mobBodyRad = 0.56 * MOB_TIER_SPECS[mob.tier].scaleMult;
           this.resolveWorldObstacleCollision(mob.root.position, mobBodyRad);
 
-          mob.root.position.y = this.getGroundedEntityY(
-            mob.root.position.x,
-            mob.root.position.z,
-            0.4 * MOB_TIER_SPECS[mob.tier].scaleMult
-          );
+          mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
           const targetYaw = Math.atan2(dx, dz);
           mob.yaw +=
             normalizeAngleDiff(targetYaw, mob.yaw) * Math.min(1, stepDt * 6);
@@ -3080,12 +3078,9 @@ export class GameEngine {
       }
 
       // Принудительная привязка к земле каждый кадр симуляции
-      mob.root.position.y = this.getGroundedEntityY(
-        mob.root.position.x,
-        mob.root.position.z,
-        0.4 * MOB_TIER_SPECS[mob.tier].scaleMult
-      );
       this.animateMobPose(mob, isMoving, stepDt);
+      // Mixer/root transforms can change after animation; re-apply exact terrain Y last.
+      mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
     }
 
     // 4. Снаряды (Синий череп, стрелы арбалета, сферы)
@@ -3269,6 +3264,17 @@ export class GameEngine {
       this.hemiLight,
       this.keyLight
     );
+
+    // The environment casters are static; refresh the directional shadow map only occasionally.
+    if (this.renderer.shadowMap.enabled && this.keyLight.castShadow) {
+      this.shadowRefreshAccum += dt;
+      if (this.shadowRefreshAccum >= 4) {
+        this.shadowRefreshAccum = 0;
+        this.keyLight.shadow.needsUpdate = true;
+      }
+    } else {
+      this.shadowRefreshAccum = 0;
+    }
 
     this.arenaEnv.daisRing.rotation.z = this.elapsed * 0.25;
     for (const r of this.pulseRings) {
