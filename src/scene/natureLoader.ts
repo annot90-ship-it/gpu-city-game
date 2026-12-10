@@ -68,6 +68,35 @@ const NATURE_SPECS: NatureSpec[] = [
   { id: 'Rock_Medium_2', url: `${NATURE_RAW_BASE_URL}Rock_Medium_2.fbx`, targetHeight: 1.65, sinkRatio: 0.12 },
 ];
 
+function getNatureFallbackColor(
+  assetId: NatureAssetId,
+  meshName: string,
+  materialName: string
+): number {
+  const labels = `${meshName} ${materialName}`.toLowerCase();
+  if (assetId.startsWith('Rock_')) return 0x858585;
+  if (assetId === 'Mushroom_Common') {
+    return /stem|stalk|underside/i.test(labels) ? 0xe8dfc9 : 0xd9534f;
+  }
+  if (
+    assetId.startsWith('CommonTree_') ||
+    assetId.startsWith('DeadTree_') ||
+    assetId.startsWith('TwistedTree_') ||
+    assetId.startsWith('Pine_')
+  ) {
+    if (/leaf|leaves|foliage|crown|canopy|needle/i.test(labels)) return 0x3f8f42;
+    if (/trunk|bark|wood|stem/i.test(labels)) return 0x79553a;
+    // FBX exports often name meshes generically; the fallback favors green canopy materials.
+    return 0x3f8f42;
+  }
+  if (assetId.startsWith('Grass_') || assetId.startsWith('Fern_')) return 0x4b9b42;
+  if (assetId.startsWith('Bush_')) {
+    return /flower|petal|blossom/i.test(labels) ? 0xe7b74f : 0x3f8f42;
+  }
+  if (assetId === 'Flower_3_Group') return 0xe7b74f;
+  return 0x7c8b78;
+}
+
 const natureFbxLoader = new FBXLoader();
 const natureAssetLoads = new Map<string, Promise<THREE.Group>>();
 const NATURE_INSTANCE_CELL_SIZE = 72;
@@ -407,7 +436,11 @@ export function loadNatureAsync(
           sourceGeometry.deleteAttribute('color');
 
           const convertMaterial = (source: THREE.Material): THREE.MeshStandardMaterial => {
-            const converted = createFbxStandardMaterial(source, sourceGeometry);
+            const converted = createFbxStandardMaterial(
+              source,
+              sourceGeometry,
+              getNatureFallbackColor(spec.id, sourceMesh.name, source.name)
+            );
             disposableMats.push(converted);
             return converted;
           };

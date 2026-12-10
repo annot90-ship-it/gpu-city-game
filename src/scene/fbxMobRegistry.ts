@@ -29,6 +29,8 @@ export interface FbxMobDef {
   targetHeight: number;
   hoverOffset: number;
   rotationY: number;
+  rotationX: number;
+  fallbackColor: number;
 }
 
 interface ZoneFbxVariants {
@@ -88,21 +90,21 @@ const MONSTER_RAW_BASE_URL =
   'https://raw.githubusercontent.com/annot90-ship-it/-/main/';
 
 export const FBX_MOB_DEFS: FbxMobDef[] = [
-  { id: 'bunny', url: `${MONSTER_RAW_BASE_URL}Bunny.fbx`, labelRu: 'Кролик', targetHeight: 1.35, hoverOffset: 0, rotationY: 0 },
-  { id: 'frog', url: `${MONSTER_RAW_BASE_URL}Frog.fbx`, labelRu: 'Лягушка', targetHeight: 1.3, hoverOffset: 0, rotationY: 0 },
-  { id: 'birb', url: `${MONSTER_RAW_BASE_URL}Birb.fbx`, labelRu: 'Птиц', targetHeight: 1.25, hoverOffset: 0, rotationY: 0 },
-  { id: 'mushroom_king', url: `${MONSTER_RAW_BASE_URL}MushroomKing.fbx`, labelRu: 'Король грибов', targetHeight: 2.6, hoverOffset: 0, rotationY: 0 },
-  { id: 'cactoro', url: `${MONSTER_RAW_BASE_URL}Cactoro.fbx`, labelRu: 'Какторо', targetHeight: 1.7, hoverOffset: 0, rotationY: 0 },
-  { id: 'tribal', url: `${MONSTER_RAW_BASE_URL}Tribal.fbx`, labelRu: 'Племенной воин', targetHeight: 1.8, hoverOffset: 0, rotationY: 0 },
-  { id: 'dino', url: `${MONSTER_RAW_BASE_URL}Dino.fbx`, labelRu: 'Динозавр', targetHeight: 2.0, hoverOffset: 0, rotationY: 0 },
-  { id: 'orc', url: `${MONSTER_RAW_BASE_URL}Orc.fbx`, labelRu: 'Орк', targetHeight: 2.1, hoverOffset: 0, rotationY: 0 },
-  { id: 'orc_skull', url: `${MONSTER_RAW_BASE_URL}Orc_Skull.fbx`, labelRu: 'Орк-череп', targetHeight: 2.5, hoverOffset: 0, rotationY: 0 },
-  { id: 'yeti', url: `${MONSTER_RAW_BASE_URL}Yeti.fbx`, labelRu: 'Йети', targetHeight: 2.3, hoverOffset: 0, rotationY: 0 },
-  { id: 'blue_demon', url: `${MONSTER_RAW_BASE_URL}BlueDemon.fbx`, labelRu: 'Синий демон', targetHeight: 2.15, hoverOffset: 0, rotationY: 0 },
-  { id: 'ninja', url: `${MONSTER_RAW_BASE_URL}Ninja.fbx`, labelRu: 'Ниндзя', targetHeight: 1.8, hoverOffset: 0, rotationY: 0 },
-  { id: 'alien', url: `${MONSTER_RAW_BASE_URL}Alien.fbx`, labelRu: 'Пришелец', targetHeight: 1.7, hoverOffset: 0, rotationY: 0 },
-  { id: 'demon', url: `${MONSTER_RAW_BASE_URL}Demon.fbx`, labelRu: 'Демон вершин', targetHeight: 2.65, hoverOffset: 0, rotationY: 0 },
-  { id: 'fish', url: `${MONSTER_RAW_BASE_URL}Fish.fbx`, labelRu: 'Рыба-хищник', targetHeight: 1.25, hoverOffset: 0.04, rotationY: 0 },
+  { id: 'bunny', url: `${MONSTER_RAW_BASE_URL}Bunny.fbx`, labelRu: 'Кролик', targetHeight: 1.35, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0xd8cfc4 },
+  { id: 'frog', url: `${MONSTER_RAW_BASE_URL}Frog.fbx`, labelRu: 'Лягушка', targetHeight: 1.3, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x4caf50 },
+  { id: 'birb', url: `${MONSTER_RAW_BASE_URL}Birb.fbx`, labelRu: 'Птиц', targetHeight: 1.25, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x5bc0eb },
+  { id: 'mushroom_king', url: `${MONSTER_RAW_BASE_URL}MushroomKing.fbx`, labelRu: 'Король грибов', targetHeight: 2.6, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0xd9534f },
+  { id: 'cactoro', url: `${MONSTER_RAW_BASE_URL}Cactoro.fbx`, labelRu: 'Какторо', targetHeight: 1.7, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x4caf50 },
+  { id: 'tribal', url: `${MONSTER_RAW_BASE_URL}Tribal.fbx`, labelRu: 'Племенной воин', targetHeight: 1.8, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x6b8e23 },
+  { id: 'dino', url: `${MONSTER_RAW_BASE_URL}Dino.fbx`, labelRu: 'Динозавр', targetHeight: 2.0, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x4caf50 },
+  { id: 'orc', url: `${MONSTER_RAW_BASE_URL}Orc.fbx`, labelRu: 'Орк', targetHeight: 2.1, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x6b8e23 },
+  { id: 'orc_skull', url: `${MONSTER_RAW_BASE_URL}Orc_Skull.fbx`, labelRu: 'Орк-череп', targetHeight: 2.5, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0xd8cfc4 },
+  { id: 'yeti', url: `${MONSTER_RAW_BASE_URL}Yeti.fbx`, labelRu: 'Йети', targetHeight: 2.3, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0xeef5f9 },
+  { id: 'blue_demon', url: `${MONSTER_RAW_BASE_URL}BlueDemon.fbx`, labelRu: 'Синий демон', targetHeight: 2.15, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x1e88e5 },
+  { id: 'ninja', url: `${MONSTER_RAW_BASE_URL}Ninja.fbx`, labelRu: 'Ниндзя', targetHeight: 1.8, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x78909c },
+  { id: 'alien', url: `${MONSTER_RAW_BASE_URL}Alien.fbx`, labelRu: 'Пришелец', targetHeight: 1.7, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0x80cbc4 },
+  { id: 'demon', url: `${MONSTER_RAW_BASE_URL}Demon.fbx`, labelRu: 'Демон вершин', targetHeight: 2.65, hoverOffset: 0, rotationX: 0, rotationY: 0, fallbackColor: 0xb71c1c },
+  { id: 'fish', url: `${MONSTER_RAW_BASE_URL}Fish.fbx`, labelRu: 'Рыба-хищник', targetHeight: 1.25, hoverOffset: 0.04, rotationX: 0, rotationY: 0, fallbackColor: 0x5bc0eb },
 ];
 
 export interface LoadedFbxMobAsset {
@@ -183,14 +185,16 @@ export class FbxMobRegistry {
       const pending = (async () => {
         try {
           const obj = await loadFbx(loader, def.url);
-          obj.rotation.y = def.rotationY;
+          // Clear FBX root roll/pitch; keep an explicit per-asset yaw/tilt correction.
+          obj.rotation.set(def.rotationX, def.rotationY, 0);
+          obj.updateMatrixWorld(true);
           obj.traverse((child) => {
             if ((child as THREE.Mesh).isMesh) {
               const mesh = child as THREE.Mesh;
               mesh.frustumCulled = false;
               mesh.castShadow = false;
               mesh.receiveShadow = false;
-              normalizeFbxMeshMaterials(mesh);
+              normalizeFbxMeshMaterials(mesh, def.fallbackColor);
             }
           });
 
@@ -206,14 +210,20 @@ export class FbxMobRegistry {
           obj.scale.multiplyScalar(scaleFactor);
           obj.updateMatrixWorld(true);
 
+          // Measure only after axis correction and target-height scaling.
           const scaledBox = new THREE.Box3().setFromObject(obj);
           const center = new THREE.Vector3();
           scaledBox.getCenter(center);
-          obj.position.set(
-            -center.x,
-            -scaledBox.min.y + def.hoverOffset,
-            -center.z
-          );
+          obj.position.set(-center.x, 0, -center.z);
+          obj.updateMatrixWorld(true);
+
+          // Recompute the final transformed bounds; the model's lowest point becomes local Y=0.
+          const groundedBounds = new THREE.Box3().setFromObject(obj);
+          if (!groundedBounds.isEmpty() && Number.isFinite(groundedBounds.min.y)) {
+            obj.position.y -= groundedBounds.min.y;
+          }
+          obj.position.y += def.hoverOffset;
+          obj.updateMatrixWorld(true);
           wrapper.add(obj);
           wrapper.updateMatrixWorld(true);
 

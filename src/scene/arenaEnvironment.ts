@@ -324,6 +324,7 @@ export function createArenaEnvironment(
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const texturesToDispose: THREE.Texture[] = [];
   const emberMeshes: THREE.Mesh[] = [];
   const shadowReceivers: THREE.Mesh[] = [];
   const shadowCasters: THREE.Mesh[] = [];
@@ -412,6 +413,10 @@ export function createArenaEnvironment(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     return m;
+  };
+  const trackTexture = <T extends THREE.Texture>(texture: T): T => {
+    texturesToDispose.push(texture);
+    return texture;
   };
 
   // 1. Поверхность острова (мультяшный cel-shading, 1 draw call)
@@ -700,6 +705,8 @@ export function createArenaEnvironment(
     registerObstacle(sx, sz, 1.15 * sc);
   }
   spires.computeBoundingSphere();
+  spires.castShadow = false;
+  spires.receiveShadow = false;
   group.add(spires);
 
   // 7b. Лежащие камни и валуны по всем зонам (1..6), плотно привязаны к земле и непроходимы
@@ -768,64 +775,88 @@ export function createArenaEnvironment(
     rocks.setColorAt(i, tint);
   }
   rocks.computeBoundingSphere();
+  rocks.castShadow = false;
+  rocks.receiveShadow = false;
   group.add(rocks);
 
-  // 8. Небесный купол (привязан к игроку и всегда внутри camera.far!)
+  // 8. Лёгкий градиентный SkyDome, один инстанс облачного спрайта на облако.
   const skyGroup = new THREE.Group();
   group.add(skyGroup);
 
+  const skyUniforms = {
+    uHorizonColor: { value: new THREE.Color(0x5fa6db) },
+    uZenithColor: { value: new THREE.Color(0x2f5f98) },
+  };
+  const skyDomeGeo = trackGeo(new THREE.SphereGeometry(1, 32, 16));
+  const skyDomeMat = trackMat(
+    new THREE.ShaderMaterial({
+      uniforms: skyUniforms,
+      vertexShader: `
+        varying float vSkyHeight;
+        void main() {
+          vSkyHeight = normalize(position).y;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uHorizonColor;
+        uniform vec3 uZenithColor;
+        varying float vSkyHeight;
+        void main() {
+          float gradient = smoothstep(-0.08, 0.9, vSkyHeight);
+          vec3 color = mix(uHorizonColor, uZenithColor, gradient);
+          gl_FragColor = vec4(color, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+    })
+  );
+  const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+  skyDome.renderOrder = -1000;
+  skyDome.frustumCulled = false;
+  skyDome.castShadow = false;
+  skyDome.receiveShadow = false;
+  skyGroup.add(skyDome);
+
+  // Sun/moon are single low-poly emissive-looking sprites; no halo rings or lens flares.
   const sunGroup = new THREE.Group();
-  const sunCoreGeo = trackGeo(new THREE.SphereGeometry(1, 16, 12));
+  const sunCoreGeo = trackGeo(new THREE.SphereGeometry(1, 10, 8));
   const sunCoreMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xfef08a,
       fog: false,
       depthWrite: false,
+      toneMapped: false,
     })
   );
   const sunCore = new THREE.Mesh(sunCoreGeo, sunCoreMat);
-  const sunHaloGeo = trackGeo(new THREE.RingGeometry(1.18, 1.95, 28));
-  const sunHaloMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0.48,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      fog: false,
-    })
-  );
-  const sunHalo = new THREE.Mesh(sunHaloGeo, sunHaloMat);
-  sunGroup.add(sunCore, sunHalo);
+  sunCore.castShadow = false;
+  sunCore.receiveShadow = false;
+  sunGroup.add(sunCore);
   skyGroup.add(sunGroup);
 
   const moonGroup = new THREE.Group();
-  const moonGeo = trackGeo(new THREE.SphereGeometry(1, 14, 12));
+  const moonGeo = trackGeo(new THREE.SphereGeometry(1, 8, 6));
   const moonMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xf1f5f9,
       fog: false,
       depthWrite: false,
+      toneMapped: false,
     })
   );
   const moonMesh = new THREE.Mesh(moonGeo, moonMat);
-  const moonHaloGeo = trackGeo(new THREE.RingGeometry(1.18, 1.75, 24));
-  const moonHaloMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x93c5fd,
-      transparent: true,
-      opacity: 0.36,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      fog: false,
-    })
-  );
-  const moonHalo = new THREE.Mesh(moonHaloGeo, moonHaloMat);
-  moonGroup.add(moonMesh, moonHalo);
+  moonMesh.castShadow = false;
+  moonMesh.receiveShadow = false;
+  moonGroup.add(moonMesh);
   skyGroup.add(moonGroup);
 
-  // Звёзды ночного неба (на единичной сфере, масштабируется под cameraFar)
-  const starCount = 360;
+  // Compact star cloud; no per-star meshes.
+  const starCount = 180;
   const starPos = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
     const phi = ((i * 73.13) % 360) * (Math.PI / 180);
@@ -845,31 +876,68 @@ export function createArenaEnvironment(
       opacity: 0,
       fog: false,
       depthWrite: false,
+      toneMapped: false,
     })
   );
   const stars = new THREE.Points(starGeo, starMat);
+  stars.frustumCulled = false;
   skyGroup.add(stars);
 
-  // Мультяшные объёмные облака (24 облака из 3 клубов = 72 инстанса, плывут в skyGroup)
-  const cloudFormationCount = 24;
-  const puffsPerCloud = 3;
-  const cloudInstanceCount = cloudFormationCount * puffsPerCloud;
-  const cloudGeo = trackGeo(new THREE.DodecahedronGeometry(1, 1));
+  // A small alpha texture makes each cloud a single flat sprite instead of three 3D puffs.
+  const cloudWidth = 64;
+  const cloudHeight = 32;
+  const cloudPixels = new Uint8Array(cloudWidth * cloudHeight * 4);
+  const cloudLobes = [
+    { x: 0.27, y: 0.56, rx: 0.24, ry: 0.31, strength: 0.88 },
+    { x: 0.49, y: 0.42, rx: 0.28, ry: 0.42, strength: 1.0 },
+    { x: 0.73, y: 0.57, rx: 0.23, ry: 0.3, strength: 0.84 },
+  ];
+  for (let y = 0; y < cloudHeight; y++) {
+    for (let x = 0; x < cloudWidth; x++) {
+      const u = x / (cloudWidth - 1);
+      const v = y / (cloudHeight - 1);
+      let alpha = 0;
+      for (const lobe of cloudLobes) {
+        const dx = (u - lobe.x) / lobe.rx;
+        const dy = (v - lobe.y) / lobe.ry;
+        alpha = Math.max(alpha, lobe.strength * Math.exp(-2.1 * (dx * dx + dy * dy)));
+      }
+      const offset = (y * cloudWidth + x) * 4;
+      cloudPixels[offset] = 255;
+      cloudPixels[offset + 1] = 255;
+      cloudPixels[offset + 2] = 255;
+      cloudPixels[offset + 3] = Math.round(THREE.MathUtils.clamp((alpha - 0.12) * 1.75, 0, 0.9) * 255);
+    }
+  }
+  const cloudTexture = trackTexture(
+    new THREE.DataTexture(cloudPixels, cloudWidth, cloudHeight, THREE.RGBAFormat)
+  );
+  cloudTexture.colorSpace = THREE.SRGBColorSpace;
+  cloudTexture.magFilter = THREE.LinearFilter;
+  cloudTexture.minFilter = THREE.LinearFilter;
+  cloudTexture.generateMipmaps = false;
+  cloudTexture.needsUpdate = true;
+
+  const cloudFormationCount = 10;
+  const cloudGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
   const cloudMat = trackMat(
     new THREE.MeshBasicMaterial({
+      map: cloudTexture,
       color: 0xf8fafc,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.8,
       fog: false,
       depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
     })
   );
-  const cloudsMesh = new THREE.InstancedMesh(
-    cloudGeo,
-    cloudMat,
-    cloudInstanceCount
-  );
+  const cloudsMesh = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudFormationCount);
+  cloudsMesh.count = cloudFormationCount;
+  cloudsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   cloudsMesh.frustumCulled = false;
+  cloudsMesh.castShadow = false;
+  cloudsMesh.receiveShadow = false;
 
   const cloudSeeds: Array<{
     angle: number;
@@ -881,10 +949,10 @@ export function createArenaEnvironment(
   for (let i = 0; i < cloudFormationCount; i++) {
     cloudSeeds.push({
       angle: (i / cloudFormationCount) * Math.PI * 2,
-      distNorm: 0.48 + ((i * 19) % 36) / 100, // 0.48 .. 0.84 от skyDist
-      elevNorm: 0.09 + ((i * 13) % 22) / 100, // 0.09 .. 0.31 от skyDist (~6°..22° над горизонтом)
-      speed: 0.012 + (i % 5) * 0.004,
-      scale: 0.048 + (i % 4) * 0.014,
+      distNorm: 0.5 + ((i * 17) % 28) / 100,
+      elevNorm: 0.14 + ((i * 11) % 15) / 100,
+      speed: 0.009 + (i % 4) * 0.003,
+      scale: 0.052 + (i % 3) * 0.012,
     });
   }
   skyGroup.add(cloudsMesh);
@@ -894,6 +962,7 @@ export function createArenaEnvironment(
   const tmpSkyDawn = new THREE.Color(0xd98a5f);
   const tmpSkyNight = new THREE.Color(0x0f1a30);
   const tmpSkyCurrent = new THREE.Color();
+  const tmpSkyZenith = new THREE.Color();
   const tmpFogColor = new THREE.Color();
   const tmpSunColor = new THREE.Color();
   const tmpSunDay = new THREE.Color(0xfff4d6);
@@ -926,7 +995,8 @@ export function createArenaEnvironment(
     skyGroup.position.set(playerX, playerGroundY, playerZ);
 
     // Радиус неба всегда строго меньше camera.far, чтобы светила и облака НИКОГДА не обрезались
-    const skyDist = Math.max(90, Math.min(340, cameraFar * 0.72));
+    const skyDist = Math.max(90, Math.min(300, cameraFar * 0.72));
+    skyDome.scale.setScalar(skyDist * 0.98);
 
     // 1. Орбита Солнца и Луны (6:00 восход, 12:00 зенит, 18:00 закат, 24:00 полночь)
     const sunAngle = ((gameTimeHours - 6) / 24) * Math.PI * 2;
@@ -941,7 +1011,6 @@ export function createArenaEnvironment(
     sunGroup.position.set(sx, sy, sz);
     sunGroup.scale.setScalar(skyDist * 0.055);
     sunGroup.visible = sy > -skyDist * 0.08;
-    sunHalo.lookAt(playerX, playerGroundY + 3.0, playerZ);
 
     const moonAngle = sunAngle + Math.PI;
     const mx = Math.cos(moonAngle) * skyDist * 0.88;
@@ -950,7 +1019,6 @@ export function createArenaEnvironment(
     moonGroup.position.set(mx, my, mz);
     moonGroup.scale.setScalar(skyDist * 0.044);
     moonGroup.visible = my > -skyDist * 0.08;
-    moonHalo.lookAt(playerX, playerGroundY + 3.0, playerZ);
 
     // 2. Цвет неба
     if (sunElev >= 0) {
@@ -958,11 +1026,12 @@ export function createArenaEnvironment(
     } else {
       tmpSkyCurrent.copy(tmpSkyNight).lerp(tmpSkyDawn, twilight * 0.65);
     }
-    if (scene.background instanceof THREE.Color) {
-      scene.background.copy(tmpSkyCurrent);
-    } else {
-      scene.background = tmpSkyCurrent.clone();
+    skyUniforms.uHorizonColor.value.copy(tmpSkyCurrent);
+    tmpSkyZenith.copy(tmpSkyCurrent).multiplyScalar(daylight > 0.2 ? 0.68 : 0.38);
+    if (twilight > 0.05) {
+      tmpSkyZenith.lerp(tmpSkyNight, (1 - daylight) * 0.18);
     }
+    skyUniforms.uZenithColor.value.copy(tmpSkyZenith);
 
     // 3. Звёзды и плывущие облака
     stars.scale.setScalar(skyDist * 0.92);
@@ -970,50 +1039,29 @@ export function createArenaEnvironment(
     starMat.opacity = (1 - daylight) * 0.92;
     stars.visible = starMat.opacity > 0.04;
 
-    cloudMat.opacity = 0.46 + daylight * 0.44;
+    cloudMat.opacity = 0.46 + daylight * 0.38;
     cloudMat.color.setRGB(
-      0.56 + daylight * 0.43 + twilight * 0.14,
-      0.62 + daylight * 0.36,
-      0.74 + daylight * 0.24
+      0.72 + daylight * 0.25 + twilight * 0.08,
+      0.76 + daylight * 0.22,
+      0.84 + daylight * 0.15
     );
 
-    let instIdx = 0;
     for (let i = 0; i < cloudFormationCount; i++) {
-      const c = cloudSeeds[i];
-      c.angle += c.speed * dt;
-      const r = c.distNorm * skyDist;
-      const cx = Math.cos(c.angle) * r;
-      const cy = c.elevNorm * skyDist;
-      const cz = Math.sin(c.angle) * r;
-      const unitScale = c.scale * skyDist;
+      const cloud = cloudSeeds[i];
+      cloud.angle += cloud.speed * dt;
+      const radius = cloud.distNorm * skyDist;
+      const x = Math.cos(cloud.angle) * radius;
+      const y = cloud.elevNorm * skyDist;
+      const z = Math.sin(cloud.angle) * radius;
+      const cloudScale = cloud.scale * skyDist;
 
-      // Центральный клуб облака
-      dummy.position.set(cx, cy, cz);
-      dummy.rotation.set(0, -c.angle, 0);
-      dummy.scale.set(unitScale * 1.45, unitScale * 0.56, unitScale * 0.92);
+      // One camera-facing flat sprite per cloud formation; no extra meshes or shadow pass.
+      dummy.position.set(x, y, z);
+      dummy.lookAt(0, 0, 0);
+      dummy.rotateZ(Math.sin(elapsed * 0.08 + i) * 0.025);
+      dummy.scale.set(cloudScale * 5.2, cloudScale * 1.9, 1);
       dummy.updateMatrix();
-      cloudsMesh.setMatrixAt(instIdx++, dummy.matrix);
-
-      // Левый и правый пушистые клубы
-      const tangentX = -Math.sin(c.angle);
-      const tangentZ = Math.cos(c.angle);
-      dummy.position.set(
-        cx + tangentX * unitScale * 1.15,
-        cy - unitScale * 0.12,
-        cz + tangentZ * unitScale * 1.15
-      );
-      dummy.scale.set(unitScale * 0.98, unitScale * 0.44, unitScale * 0.78);
-      dummy.updateMatrix();
-      cloudsMesh.setMatrixAt(instIdx++, dummy.matrix);
-
-      dummy.position.set(
-        cx - tangentX * unitScale * 1.1,
-        cy - unitScale * 0.08,
-        cz - tangentZ * unitScale * 1.1
-      );
-      dummy.scale.set(unitScale * 0.92, unitScale * 0.42, unitScale * 0.74);
-      dummy.updateMatrix();
-      cloudsMesh.setMatrixAt(instIdx++, dummy.matrix);
+      cloudsMesh.setMatrixAt(i, dummy.matrix);
     }
     cloudsMesh.instanceMatrix.needsUpdate = true;
 
@@ -1026,17 +1074,20 @@ export function createArenaEnvironment(
     if (sunElev >= -0.05) {
       const lx = Math.cos(sunAngle) * 180;
       const ly = Math.max(36, Math.sin(sunAngle) * 200);
-      sunLight.position.set(playerX + lx, ly, playerZ - 60);
+      sunLight.position.set(playerX + lx, playerGroundY + ly, playerZ - 60);
       tmpSunColor.copy(tmpSunDay).lerp(tmpSunWarm, twilight * 0.75);
       sunLight.color.copy(tmpSunColor);
       sunLight.intensity = 0.9 + daylight * 1.35;
     } else {
       const lx = -Math.cos(sunAngle) * 180;
       const ly = Math.max(48, -Math.sin(sunAngle) * 180);
-      sunLight.position.set(playerX + lx, ly, playerZ + 60);
+      sunLight.position.set(playerX + lx, playerGroundY + ly, playerZ + 60);
       sunLight.color.copy(tmpMoonLight);
       sunLight.intensity = 0.85;
     }
+
+    sunLight.target.position.set(playerX, playerGroundY, playerZ);
+    sunLight.target.updateMatrixWorld(true);
 
     hemiLight.color.copy(tmpHemiSkyNight).lerp(tmpHemiSkyDay, daylight);
     hemiLight.groundColor.copy(tmpHemiGroundNight).lerp(tmpHemiGroundDay, daylight);
@@ -1091,6 +1142,7 @@ export function createArenaEnvironment(
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
+      texturesToDispose.forEach((texture) => texture.dispose());
     },
   };
 }
