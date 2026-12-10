@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { createFbxStandardMaterial, hasUsableVertexColors } from './fbxMaterials';
 
 export type NatureAssetId =
   | 'CommonTree_1'
@@ -67,6 +68,26 @@ const NATURE_SPECS: NatureSpec[] = [
   { id: 'Rock_Medium_2', url: `${NATURE_RAW_BASE_URL}Rock_Medium_2.fbx`, targetHeight: 1.65, sinkRatio: 0.12 },
 ];
 
+const natureFbxLoader = new FBXLoader();
+const natureAssetLoads = new Map<string, Promise<THREE.Group>>();
+
+function loadNatureFbxOnce(url: string): Promise<THREE.Group> {
+  const cached = natureAssetLoads.get(url);
+  if (cached) return cached;
+
+  const pending = new Promise<THREE.Group>((resolve, reject) => {
+    natureFbxLoader.load(
+      url,
+      (object) => resolve(object),
+      undefined,
+      (error) => reject(error)
+    );
+  });
+  // Cache rejected loads too: optional scenery should not trigger repeated network requests.
+  natureAssetLoads.set(url, pending);
+  return pending;
+}
+
 /**
  * Уплотняет геометрию с сотнями мелких групп материалов (например 812 групп в CommonTree_1)
  * в 1..3 непрерывных draw-группы, чтобы InstancedMesh рисовал дерево за 2 draw-вызова вместо 812.
@@ -79,6 +100,7 @@ function compactGeometryByMaterial(srcGeo: THREE.BufferGeometry): THREE.BufferGe
   if (!posAttr) return srcGeo;
   const normAttr = srcGeo.getAttribute('normal') as THREE.BufferAttribute | undefined;
   const uvAttr = srcGeo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  const colorAttr = srcGeo.getAttribute('color') as THREE.BufferAttribute | undefined;
 
   const totalVerts = posAttr.count;
   const buckets = new Map<number, number[]>();
@@ -99,6 +121,9 @@ function compactGeometryByMaterial(srcGeo: THREE.BufferGeometry): THREE.BufferGe
   const newPos = new Float32Array(totalVerts * 3);
   const newNorm = normAttr ? new Float32Array(totalVerts * 3) : null;
   const newUv = uvAttr ? new Float32Array(totalVerts * 2) : null;
+  const newColor = colorAttr
+    ? new Float32Array(totalVerts * colorAttr.itemSize)
+    : null;
   const dstGeo = new THREE.BufferGeometry();
 
   let writeOffset = 0;
@@ -121,6 +146,12 @@ function compactGeometryByMaterial(srcGeo: THREE.BufferGeometry): THREE.BufferGe
         newUv[writeOffset * 2] = uvAttr.getX(sv);
         newUv[writeOffset * 2 + 1] = uvAttr.getY(sv);
       }
+      if (newColor && colorAttr) {
+        for (let component = 0; component < colorAttr.itemSize; component++) {
+          newColor[writeOffset * colorAttr.itemSize + component] =
+            colorAttr.getComponent(sv, component);
+        }
+      }
       writeOffset++;
     }
     dstGeo.addGroup(start, verts.length, matIdx);
@@ -133,6 +164,12 @@ function compactGeometryByMaterial(srcGeo: THREE.BufferGeometry): THREE.BufferGe
   dstGeo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
   if (newNorm) dstGeo.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
   if (newUv) dstGeo.setAttribute('uv', new THREE.BufferAttribute(newUv, 2));
+  if (newColor && colorAttr) {
+    dstGeo.setAttribute(
+      'color',
+      new THREE.BufferAttribute(newColor, colorAttr.itemSize, colorAttr.normalized)
+    );
+  }
   dstGeo.computeBoundingBox();
   dstGeo.computeBoundingSphere();
   srcGeo.dispose();
@@ -301,7 +338,7 @@ export interface NatureRuntimeHandle {
 export function loadNatureAsync(
   parentGroup: THREE.Group,
   placements: NaturePlacement[],
-  toonGradient?: THREE.DataTexture
+  _toonGradient?: THREE.DataTexture
 ): NatureRuntimeHandle {
   const zoneGroups = new Map<number, THREE.Group>();
   for (let z = 1; z <= 6; z++) {
@@ -326,90 +363,89 @@ export function loadNatureAsync(
     list.push(p);
   }
 
-  const loader = new FBXLoader();
   const dummy = new THREE.Object3D();
-
-  const loadFbx = (url: string): Promise<THREE.Group> =>
-    new Promise((resolve, reject) => {
-      loader.load(
-        url,
-        (object) => resolve(object),
-        undefined,
-        (error) => reject(error)
-      );
-    });
 
   Promise.all(
     NATURE_SPECS.map(async (spec) => {
       try {
-        const obj = await loadFbx(spec.url);
+        const obj = await loadNatureFbxOnce(spec.url);
         if (disposed) return;
 
-        let foundMesh: THREE.Mesh | null = null;
-        obj.traverse((c) => {
-          if ((c as THREE.Mesh).isMesh && !foundMesh) {
-            foundMesh = c as THREE.Mesh;
+        obj.updateMatrixWorld(true);
+        const modelBounds = new THREE.Box3().setFromObject(obj);
+        if (modelBounds.isEmpty()) {
+          console.warn(`В FBX-объекте природы нет геометрии: ${spec.url}`);
+          return;
+        }
+
+        const modelSize = new THREE.Vector3();
+        modelBounds.getSize(modelSize);
+        const rawHeight = Math.max(0.01, modelSize.y);
+        const baseScale = spec.targetHeight / rawHeight;
+        const minYWorld = modelBounds.min.y * baseScale;
+        const sinkY = spec.targetHeight * spec.sinkRatio;
+
+        const sourceMeshes: THREE.Mesh[] = [];
+        obj.traverse((child) => {
+          if ((child as THREE.Mesh).isMesh) {
+            sourceMeshes.push(child as THREE.Mesh);
           }
         });
-        if (!foundMesh) return;
-        const mesh = foundMesh as THREE.Mesh;
+        if (sourceMeshes.length === 0) return;
 
-        mesh.updateMatrixWorld(true);
-        const rawGeo = mesh.geometry.clone();
-        rawGeo.applyMatrix4(mesh.matrixWorld);
-        const geo = compactGeometryByMaterial(rawGeo);
-        geo.computeBoundingBox();
-        const box = geo.boundingBox!;
-        const rawH = Math.max(0.01, box.max.y - box.min.y);
-        const baseScale = spec.targetHeight / rawH;
-        const minYWorld = box.min.y * baseScale;
-        const sinkY = spec.targetHeight * spec.sinkRatio;
-        disposableGeos.push(geo);
+        for (const sourceMesh of sourceMeshes) {
+          if (disposed) return;
 
-        const convertMat = (m: THREE.Material): THREE.Material => {
-          const anyM = m as THREE.MeshPhongMaterial;
-          const col = anyM.color
-            ? anyM.color.clone().lerp(new THREE.Color(0xffffff), 0.65)
-            : new THREE.Color(0xffffff);
-          const toon = new THREE.MeshToonMaterial({
-            color: col,
-            map: anyM.map || null,
-            transparent: anyM.transparent || false,
-            alphaTest: anyM.alphaTest || (anyM.transparent ? 0.35 : 0),
-            side: anyM.side ?? THREE.DoubleSide,
-            gradientMap: toonGradient || null,
-          });
-          disposableMats.push(toon);
-          return toon;
-        };
-
-        const mat = Array.isArray(mesh.material)
-          ? mesh.material.map(convertMat)
-          : convertMat(mesh.material);
-
-        for (let z = 1; z <= 6; z++) {
-          const items = grouped.get(`${z}:${spec.id}`);
-          if (!items || items.length === 0) continue;
-
-          const inst = new THREE.InstancedMesh(geo, mat, items.length);
-          inst.castShadow = false;
-          inst.receiveShadow = false;
-          for (let i = 0; i < items.length; i++) {
-            const p = items[i];
-            const finalScale = baseScale * p.scale;
-            dummy.position.set(
-              p.x,
-              p.y - minYWorld * p.scale - sinkY * p.scale,
-              p.z
-            );
-            dummy.rotation.set(0, p.rotY, 0);
-            dummy.scale.setScalar(finalScale);
-            dummy.updateMatrix();
-            inst.setMatrixAt(i, dummy.matrix);
+          const sourceGeometry = sourceMesh.geometry.clone();
+          sourceGeometry.applyMatrix4(sourceMesh.matrixWorld);
+          if (!hasUsableVertexColors(sourceGeometry) && sourceGeometry.getAttribute('color')) {
+            sourceGeometry.deleteAttribute('color');
           }
-          inst.instanceMatrix.needsUpdate = true;
-          inst.computeBoundingSphere();
-          zoneGroups.get(z)?.add(inst);
+
+          const convertMaterial = (source: THREE.Material): THREE.MeshStandardMaterial => {
+            const converted = createFbxStandardMaterial(source, sourceGeometry);
+            disposableMats.push(converted);
+            return converted;
+          };
+          const materials = Array.isArray(sourceMesh.material)
+            ? sourceMesh.material.map(convertMaterial)
+            : convertMaterial(sourceMesh.material);
+
+          const geo = compactGeometryByMaterial(sourceGeometry);
+          geo.computeBoundingBox();
+          if (!geo.boundingBox) {
+            geo.dispose();
+            continue;
+          }
+          disposableGeos.push(geo);
+
+          for (let z = 1; z <= 6; z++) {
+            const items = grouped.get(`${z}:${spec.id}`);
+            if (!items || items.length === 0) continue;
+
+            const inst = new THREE.InstancedMesh(geo, materials, items.length);
+            // Foliage is instanced and never casts per-object shadows.
+            inst.castShadow = false;
+            inst.receiveShadow = false;
+
+            for (let i = 0; i < items.length; i++) {
+              const placement = items[i];
+              const finalScale = baseScale * placement.scale;
+              dummy.position.set(
+                placement.x,
+                placement.y - minYWorld * placement.scale - sinkY * placement.scale,
+                placement.z
+              );
+              dummy.rotation.set(0, placement.rotY, 0);
+              dummy.scale.setScalar(finalScale);
+              dummy.updateMatrix();
+              inst.setMatrixAt(i, dummy.matrix);
+            }
+
+            inst.instanceMatrix.needsUpdate = true;
+            inst.computeBoundingSphere();
+            zoneGroups.get(z)?.add(inst);
+          }
         }
       } catch (err) {
         console.warn(`Не удалось загрузить объект природы ${spec.url}:`, err);
@@ -417,6 +453,7 @@ export function loadNatureAsync(
     })
   );
 
+  const blockingPlacements = placements.filter((placement) => placement.colliderRadius > 0);
   const blockingPlacements = placements.filter((placement) => placement.colliderRadius > 0);
   const resolveObstacleCollision = (
     position: THREE.Vector3,
