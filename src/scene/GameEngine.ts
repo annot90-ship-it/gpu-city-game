@@ -464,6 +464,7 @@ export class GameEngine {
 
   // Пулы снарядов и эффектов
   private projectiles: Projectile[] = [];
+  private companionRingMaterials = new Map<number, THREE.MeshBasicMaterial>();
   private pulseRings: PulseRing[] = [];
   private sharedShadowGeo: THREE.PlaneGeometry;
   private sharedShadowMat: THREE.MeshBasicMaterial;
@@ -713,8 +714,9 @@ export class GameEngine {
     }
 
     const boltGeo = new THREE.SphereGeometry(0.18, 7, 7);
+    const boltMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
     for (let i = 0; i < 24; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const mat = boltMat;
       const mesh = new THREE.Mesh(boltGeo, mat);
       mesh.visible = false;
       this.arenaGroup.add(mesh);
@@ -733,8 +735,9 @@ export class GameEngine {
 
     const wandGeo = new THREE.ConeGeometry(0.14, 0.56, 6);
     wandGeo.rotateX(Math.PI / 2);
+    const wandMat = new THREE.MeshBasicMaterial({ color: 0x60a5fa });
     for (let i = 0; i < 16; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x60a5fa });
+      const mat = wandMat;
       const mesh = new THREE.Mesh(wandGeo, mat);
       mesh.visible = false;
       this.arenaGroup.add(mesh);
@@ -957,13 +960,29 @@ export class GameEngine {
         : modelId === 'mage'
         ? 0xc084fc
         : 0x2dd4bf;
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: ringColor,
-      transparent: true,
-      opacity: team === 'player' ? 0.78 : 0.55,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
+    let ringMat: THREE.MeshBasicMaterial;
+    if (team === 'ally') {
+      let cached = this.companionRingMaterials.get(ringColor);
+      if (!cached) {
+        cached = new THREE.MeshBasicMaterial({
+          color: ringColor,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        this.companionRingMaterials.set(ringColor, cached);
+      }
+      ringMat = cached;
+    } else {
+      ringMat = new THREE.MeshBasicMaterial({
+        color: ringColor,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+    }
     const ringMesh = new THREE.Mesh(this.sharedRingGeo, ringMat);
     ringMesh.position.y = 0.022;
     root.add(ringMesh);
@@ -1222,7 +1241,10 @@ export class GameEngine {
   private destroyAlly(actor: AllyActor) {
     actor.mixer.stopAllAction();
     this.arenaGroup.remove(actor.root);
-    (actor.ringMesh.material as THREE.Material).dispose();
+    // Summoned allies share one cached ring material per class color.
+    if (actor.team === 'player') {
+      (actor.ringMesh.material as THREE.Material).dispose();
+    }
   }
 
   private destroyMob(mob: MobActor) {
@@ -2301,7 +2323,7 @@ export class GameEngine {
     let best: MobActor | null = null;
     let bestDistSq = maxDist * maxDist;
     for (const m of this.mobs) {
-      if (m.dead) continue;
+      if (m.dead || !m.root.visible) continue;
       const dx = m.root.position.x - pos.x;
       const dz = m.root.position.z - pos.z;
       const dSq = dx * dx + dz * dz;
@@ -2950,6 +2972,9 @@ export class GameEngine {
       mob.root.visible = isVisible;
 
       if (!isVisible) {
+        // Do not retain a target reference to a mob which has left the active world radius.
+        if (this.selectedTargetId === mob.id) this.selectedTargetId = null;
+        if (this.hoveredMobId === mob.id) this.hoveredMobId = null;
         // Respawn time is just a counter; expensive AI and animation stay fully paused.
         if (mob.dead && mob.respawnTimer > 0) {
           mob.respawnTimer = Math.max(0, mob.respawnTimer - dt);
@@ -3793,6 +3818,8 @@ export class GameEngine {
     }
     projectileGeometries.forEach((geometry) => geometry.dispose());
     projectileMaterials.forEach((material) => material.dispose());
+    this.companionRingMaterials.forEach((material) => material.dispose());
+    this.companionRingMaterials.clear();
 
     this.orbitControls.dispose();
     this.natureRuntime?.dispose();
