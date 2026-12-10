@@ -3548,7 +3548,8 @@ export class GameEngine {
       summonCooldownPct: Math.min(1, this.summonCooldown / 3.0),
       abilityCooldowns: { ...this.abilityCooldowns },
       boneShieldTimer: this.boneShieldTimer,
-      gameTimeHours: this.gameTimeHours,
+      // The minimap clock displays whole minutes, so avoid state churn between minute changes.
+      gameTimeHours: Math.floor(this.gameTimeHours * 60) / 60,
       lastLootText: this.lastLootText,
       levelUpBanner: this.levelUpBanner,
       gameOver: Boolean(p && p.dead),
