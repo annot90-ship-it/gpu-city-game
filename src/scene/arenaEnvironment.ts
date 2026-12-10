@@ -7,6 +7,19 @@ import {
 } from './constants';
 import { ProceduralTextureSet } from './textures';
 
+const TERRAIN_RING_RADII = [
+  0, 11, 22, 48, 86, 130, 178, 225, 268, 340, 420, 500, 580, 665, 748, 830,
+  910, 990, 1070, 1150, 1228, 1310, 1390, 1470, 1550, 1630, 1708, 1785, 1865,
+  1945, 2025, 2105, 2188, 2268, 2348, 2428, 2508, 2588, 2668, 2735, 2805,
+  2870, 2916, 2960, 3100,
+] as const;
+const TERRAIN_SEGMENTS = 128;
+const TERRAIN_STRIDE = TERRAIN_SEGMENTS + 1;
+const TERRAIN_TAU = Math.PI * 2;
+const STEPPE_GRASS_COLOR = new THREE.Color(0x4d8c3a);
+const STEPPE_ROAD_COLOR = new THREE.Color(0x8d7757);
+let terrainVertexPositions: Float32Array | null = null;
+
 export interface ObstacleCollider {
   x: number;
   z: number;
@@ -22,18 +35,11 @@ export interface ArenaEnvironmentHandle {
   resolveObstacleCollision: (pos: THREE.Vector3, entityRadius: number) => boolean;
   hasObstacleNear: (x: number, z: number, radius: number) => boolean;
   updateAtmosphere: (
-    gameTimeHours: number,
     dt: number,
-    elapsed: number,
-    playerX: number,
-    playerZ: number,
     playerRadius: number,
     fogEnabled: boolean,
     visibilityDistance: number,
-    cameraFar: number,
-    scene: THREE.Scene,
-    hemiLight: THREE.HemisphereLight,
-    sunLight: THREE.DirectionalLight
+    scene: THREE.Scene
   ) => void;
   setShadowsEnabled: (enabled: boolean) => void;
   dispose: () => void;
@@ -62,7 +68,7 @@ export function getMountainPassFactor(x: number, z: number): number {
 /**
  * Рельеф огромного острова (1-я зона 240м, зоны 2..6 по 480м, берег 2916м).
  */
-export function groundHeightAt(x: number, z: number): number {
+function analyticGroundHeightAt(x: number, z: number): number {
   const r = Math.hypot(x, z);
   if (r <= SAFE_ZONE_RADIUS + 0.8) return 0;
 
@@ -159,6 +165,107 @@ export function groundHeightAt(x: number, z: number): number {
   return -0.32 - seaDrop * 4.5;
 }
 
+/**
+ * Cache the exact Float32 vertex positions used by the rendered terrain mesh.
+ * Collision sampling below interpolates these same triangles, not the source
+ * analytic height field between sparsely sampled mesh vertices.
+ */
+function getTerrainVertexPositions(): Float32Array {
+  if (terrainVertexPositions) return terrainVertexPositions;
+
+  const positions = new Float32Array(
+    TERRAIN_RING_RADII.length * TERRAIN_STRIDE * 3
+  );
+  for (let ring = 0; ring < TERRAIN_RING_RADII.length; ring++) {
+    const radius = TERRAIN_RING_RADII[ring];
+    for (let sector = 0; sector <= TERRAIN_SEGMENTS; sector++) {
+      const angle = (sector / TERRAIN_SEGMENTS) * TERRAIN_TAU;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      const offset = (ring * TERRAIN_STRIDE + sector) * 3;
+      positions[offset] = x;
+      positions[offset + 1] = analyticGroundHeightAt(x, z);
+      positions[offset + 2] = z;
+    }
+  }
+  terrainVertexPositions = positions;
+  return positions;
+}
+
+function triangleHeightAtXZ(
+  x: number,
+  z: number,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number
+): number | null {
+  const denominator =
+    (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+  if (Math.abs(denominator) < 1e-10) return null;
+
+  const wa =
+    ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / denominator;
+  const wb =
+    ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / denominator;
+  const wc = 1 - wa - wb;
+  const epsilon = 1e-5;
+
+  if (
+    wa < -epsilon || wb < -epsilon || wc < -epsilon ||
+    wa > 1 + epsilon || wb > 1 + epsilon || wc > 1 + epsilon
+  ) {
+    return null;
+  }
+  return wa * ay + wb * by + wc * cy;
+}
+
+/**
+ * Returns the visible terrain triangle height. Triangle order matches
+ * buildPolarIslandGeometry(): (a,d,b) and (b,d,c).
+ */
+export function groundHeightAt(x: number, z: number): number {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 0;
+  const radius = Math.hypot(x, z);
+  const lastRadius = TERRAIN_RING_RADII[TERRAIN_RING_RADII.length - 1];
+  if (radius > lastRadius) return analyticGroundHeightAt(x, z);
+
+  let ring = 0;
+  while (
+    ring < TERRAIN_RING_RADII.length - 2 &&
+    radius > TERRAIN_RING_RADII[ring + 1]
+  ) {
+    ring++;
+  }
+
+  let angle = Math.atan2(z, x);
+  if (angle < 0) angle += TERRAIN_TAU;
+  const sectorPosition = (angle / TERRAIN_TAU) * TERRAIN_SEGMENTS;
+  const sector = Math.min(TERRAIN_SEGMENTS - 1, Math.floor(sectorPosition));
+  const nextSector = sector + 1;
+
+  const positions = getTerrainVertexPositions();
+  const offsetA = (ring * TERRAIN_STRIDE + sector) * 3;
+  const offsetD = (ring * TERRAIN_STRIDE + nextSector) * 3;
+  const offsetB = ((ring + 1) * TERRAIN_STRIDE + sector) * 3;
+  const offsetC = ((ring + 1) * TERRAIN_STRIDE + nextSector) * 3;
+
+  const firstTriangle = triangleHeightAtXZ(
+    x, z,
+    positions[offsetA], positions[offsetA + 1], positions[offsetA + 2],
+    positions[offsetD], positions[offsetD + 1], positions[offsetD + 2],
+    positions[offsetB], positions[offsetB + 1], positions[offsetB + 2]
+  );
+  if (firstTriangle !== null) return firstTriangle;
+
+  const secondTriangle = triangleHeightAtXZ(
+    x, z,
+    positions[offsetB], positions[offsetB + 1], positions[offsetB + 2],
+    positions[offsetD], positions[offsetD + 1], positions[offsetD + 2],
+    positions[offsetC], positions[offsetC + 1], positions[offsetC + 2]
+  );
+  return secondTriangle ?? analyticGroundHeightAt(x, z);
+}
+
 function getBiomeColor(
   r: number,
   x: number,
@@ -176,18 +283,10 @@ function getBiomeColor(
   if (r <= SAFE_ZONE_RADIUS + 1.0) {
     out.setHex(0x64748b);
   } else if (r <= 268) {
-    const t = smoothstep(24, 268, r);
-    const grassR = 0.34 + t * 0.08 + noise;
-    const grassG = 0.62 + t * 0.02 + noise;
-    const grassB = 0.24 + noise * 0.5;
-    const roadR = 0.56 + noise * 0.4;
-    const roadG = 0.49 + noise * 0.4;
-    const roadB = 0.37 + noise * 0.3;
-    out.setRGB(
-      grassR * (1 - roadZone1) + roadR * roadZone1,
-      grassG * (1 - roadZone1) + roadG * roadZone1,
-      grassB * (1 - roadZone1) + roadB * roadZone1
-    );
+    // Saturated green steppe; only the road corridors blend toward earthy brown.
+    out.copy(STEPPE_GRASS_COLOR);
+    out.offsetHSL(noise * 0.025, 0.035, noise * 0.45);
+    out.lerp(STEPPE_ROAD_COLOR, roadZone1 * 0.78);
   } else if (r <= 748) {
     const ember = Math.max(0, Math.sin(x * 0.05) * Math.cos(z * 0.05)) * 0.14;
     out.setRGB(
@@ -233,14 +332,10 @@ function getBiomeColor(
 }
 
 function buildPolarIslandGeometry(): THREE.BufferGeometry {
-  const ringRadii = [
-    0, 11, 22, 48, 86, 130, 178, 225, 268, 340, 420, 500, 580, 665, 748, 830,
-    910, 990, 1070, 1150, 1228, 1310, 1390, 1470, 1550, 1630, 1708, 1785, 1865,
-    1945, 2025, 2105, 2188, 2268, 2348, 2428, 2508, 2588, 2668, 2735, 2805,
-    2870, 2916, 2960, 3100,
-  ];
-  const segs = 128;
+  const ringRadii = TERRAIN_RING_RADII;
+  const segs = TERRAIN_SEGMENTS;
   const ringCount = ringRadii.length;
+  const vertexPositions = getTerrainVertexPositions();
 
   const positions: number[] = [];
   const colors: number[] = [];
@@ -251,10 +346,10 @@ function buildPolarIslandGeometry(): THREE.BufferGeometry {
   for (let ri = 0; ri < ringCount; ri++) {
     const r = ringRadii[ri];
     for (let si = 0; si <= segs; si++) {
-      const a = (si / segs) * Math.PI * 2;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
-      const y = groundHeightAt(x, z);
+      const vertexOffset = (ri * TERRAIN_STRIDE + si) * 3;
+      const x = vertexPositions[vertexOffset];
+      const y = vertexPositions[vertexOffset + 1];
+      const z = vertexPositions[vertexOffset + 2];
       positions.push(x, y, z);
       uvs.push(x * 0.025, z * 0.025);
       getBiomeColor(r, x, z, y, col);
@@ -294,7 +389,7 @@ const ZONE_FOG_PRESETS: ZoneFogPreset[] = [
   // 0: Святилище
   { color: new THREE.Color(0x9dc2d8), nearRatio: 0.42, farRatio: 1.05 },
   // 1: Зелёное предгорье
-  { color: new THREE.Color(0xaed8b8), nearRatio: 0.4, farRatio: 1.02 },
+  { color: new THREE.Color(0x6d994d), nearRatio: 0.72, farRatio: 1.45 },
   // 2: Пустошь
   { color: new THREE.Color(0x6d3b2f), nearRatio: 0.34, farRatio: 0.92 },
   // 3: Болото
@@ -324,7 +419,6 @@ export function createArenaEnvironment(
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
-  const texturesToDispose: THREE.Texture[] = [];
   const emberMeshes: THREE.Mesh[] = [];
   const shadowReceivers: THREE.Mesh[] = [];
   const shadowCasters: THREE.Mesh[] = [];
@@ -413,10 +507,6 @@ export function createArenaEnvironment(
   const trackMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     return m;
-  };
-  const trackTexture = <T extends THREE.Texture>(texture: T): T => {
-    texturesToDispose.push(texture);
-    return texture;
   };
 
   // 1. Поверхность острова (мультяшный cel-shading, 1 draw call)
@@ -779,347 +869,45 @@ export function createArenaEnvironment(
   rocks.receiveShadow = false;
   group.add(rocks);
 
-  // 8. Лёгкий градиентный SkyDome, один инстанс облачного спрайта на облако.
-  const skyGroup = new THREE.Group();
-  group.add(skyGroup);
+  // No sky meshes, cloud sprites, sun/moon objects or animated sky shader.
 
-  const skyUniforms = {
-    uHorizonColor: { value: new THREE.Color(0x5fa6db) },
-    uZenithColor: { value: new THREE.Color(0x2f5f98) },
-  };
-  const skyDomeGeo = trackGeo(new THREE.SphereGeometry(1, 32, 16));
-  const skyDomeMat = trackMat(
-    new THREE.ShaderMaterial({
-      uniforms: skyUniforms,
-      vertexShader: `
-        varying float vSkyHeight;
-        void main() {
-          vSkyHeight = normalize(position).y;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uHorizonColor;
-        uniform vec3 uZenithColor;
-        varying float vSkyHeight;
-        void main() {
-          float gradient = smoothstep(-0.08, 0.9, vSkyHeight);
-          vec3 color = mix(uHorizonColor, uZenithColor, gradient);
-          gl_FragColor = vec4(color, 1.0);
-        }
-      `,
-      side: THREE.BackSide,
-      depthTest: false,
-      depthWrite: false,
-      fog: false,
-      toneMapped: false,
-    })
-  );
-  const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
-  skyDome.renderOrder = -1000;
-  skyDome.frustumCulled = false;
-  skyDome.castShadow = false;
-  skyDome.receiveShadow = false;
-  skyGroup.add(skyDome);
-
-  // Sun/moon are single low-poly emissive-looking sprites; no halo rings or lens flares.
-  const sunGroup = new THREE.Group();
-  const sunCoreGeo = trackGeo(new THREE.SphereGeometry(1, 10, 8));
-  const sunCoreMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xfef08a,
-      fog: false,
-      depthWrite: false,
-      toneMapped: false,
-    })
-  );
-  const sunCore = new THREE.Mesh(sunCoreGeo, sunCoreMat);
-  sunCore.castShadow = false;
-  sunCore.receiveShadow = false;
-  sunGroup.add(sunCore);
-  skyGroup.add(sunGroup);
-
-  const moonGroup = new THREE.Group();
-  const moonGeo = trackGeo(new THREE.SphereGeometry(1, 8, 6));
-  const moonMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xf1f5f9,
-      fog: false,
-      depthWrite: false,
-      toneMapped: false,
-    })
-  );
-  const moonMesh = new THREE.Mesh(moonGeo, moonMat);
-  moonMesh.castShadow = false;
-  moonMesh.receiveShadow = false;
-  moonGroup.add(moonMesh);
-  skyGroup.add(moonGroup);
-
-  // Compact star cloud; no per-star meshes.
-  const starCount = 180;
-  const starPos = new Float32Array(starCount * 3);
-  for (let i = 0; i < starCount; i++) {
-    const phi = ((i * 73.13) % 360) * (Math.PI / 180);
-    const elev = 0.05 + (((i * 29) % 100) / 100) * 0.92;
-    starPos[i * 3] = Math.cos(phi) * Math.cos(elev);
-    starPos[i * 3 + 1] = Math.sin(elev);
-    starPos[i * 3 + 2] = Math.sin(phi) * Math.cos(elev);
-  }
-  const starGeo = trackGeo(new THREE.BufferGeometry());
-  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const starMat = trackMat(
-    new THREE.PointsMaterial({
-      color: 0xf8fafc,
-      size: 2.8,
-      sizeAttenuation: true,
-      transparent: true,
-      opacity: 0,
-      fog: false,
-      depthWrite: false,
-      toneMapped: false,
-    })
-  );
-  const stars = new THREE.Points(starGeo, starMat);
-  stars.frustumCulled = false;
-  skyGroup.add(stars);
-
-  // A small alpha texture makes each cloud a single flat sprite instead of three 3D puffs.
-  const cloudWidth = 64;
-  const cloudHeight = 32;
-  const cloudPixels = new Uint8Array(cloudWidth * cloudHeight * 4);
-  const cloudLobes = [
-    { x: 0.27, y: 0.56, rx: 0.24, ry: 0.31, strength: 0.88 },
-    { x: 0.49, y: 0.42, rx: 0.28, ry: 0.42, strength: 1.0 },
-    { x: 0.73, y: 0.57, rx: 0.23, ry: 0.3, strength: 0.84 },
-  ];
-  for (let y = 0; y < cloudHeight; y++) {
-    for (let x = 0; x < cloudWidth; x++) {
-      const u = x / (cloudWidth - 1);
-      const v = y / (cloudHeight - 1);
-      let alpha = 0;
-      for (const lobe of cloudLobes) {
-        const dx = (u - lobe.x) / lobe.rx;
-        const dy = (v - lobe.y) / lobe.ry;
-        alpha = Math.max(alpha, lobe.strength * Math.exp(-2.1 * (dx * dx + dy * dy)));
-      }
-      const offset = (y * cloudWidth + x) * 4;
-      cloudPixels[offset] = 255;
-      cloudPixels[offset + 1] = 255;
-      cloudPixels[offset + 2] = 255;
-      cloudPixels[offset + 3] = Math.round(THREE.MathUtils.clamp((alpha - 0.12) * 1.75, 0, 0.9) * 255);
-    }
-  }
-  const cloudTexture = trackTexture(
-    new THREE.DataTexture(cloudPixels, cloudWidth, cloudHeight, THREE.RGBAFormat)
-  );
-  cloudTexture.colorSpace = THREE.SRGBColorSpace;
-  cloudTexture.magFilter = THREE.LinearFilter;
-  cloudTexture.minFilter = THREE.LinearFilter;
-  cloudTexture.generateMipmaps = false;
-  cloudTexture.needsUpdate = true;
-
-  const cloudFormationCount = 10;
-  const cloudGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
-  const cloudMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: cloudTexture,
-      color: 0xf8fafc,
-      transparent: true,
-      opacity: 0.8,
-      fog: false,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    })
-  );
-  const cloudsMesh = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudFormationCount);
-  cloudsMesh.count = cloudFormationCount;
-  cloudsMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  cloudsMesh.frustumCulled = false;
-  cloudsMesh.castShadow = false;
-  cloudsMesh.receiveShadow = false;
-
-  const cloudSeeds: Array<{
-    angle: number;
-    distNorm: number;
-    elevNorm: number;
-    speed: number;
-    scale: number;
-  }> = [];
-  for (let i = 0; i < cloudFormationCount; i++) {
-    cloudSeeds.push({
-      angle: (i / cloudFormationCount) * Math.PI * 2,
-      distNorm: 0.5 + ((i * 17) % 28) / 100,
-      elevNorm: 0.14 + ((i * 11) % 15) / 100,
-      speed: 0.009 + (i % 4) * 0.003,
-      scale: 0.052 + (i % 3) * 0.012,
-    });
-  }
-  skyGroup.add(cloudsMesh);
-
-  // Предвыделенные цвета без GC-аллокаций
-  const tmpSkyDay = new THREE.Color(0x5fa6db);
-  const tmpSkyDawn = new THREE.Color(0xd98a5f);
-  const tmpSkyNight = new THREE.Color(0x0f1a30);
-  const tmpSkyCurrent = new THREE.Color();
-  const tmpSkyZenith = new THREE.Color();
-  const tmpFogColor = new THREE.Color();
-  const tmpSunColor = new THREE.Color();
-  const tmpSunDay = new THREE.Color(0xfff4d6);
-  const tmpSunWarm = new THREE.Color(0xffa65c);
-  const tmpMoonLight = new THREE.Color(0x88b4e8);
-  const tmpHemiSkyDay = new THREE.Color(0xcce7ff);
-  const tmpHemiSkyNight = new THREE.Color(0x3a5278);
-  const tmpHemiGroundDay = new THREE.Color(0x4b5869);
-  const tmpHemiGroundNight = new THREE.Color(0x1a2232);
   let activeFog: THREE.Fog | null = null;
-  let currentFogNear = 24;
-  let currentFogFar = 64;
-  const currentFogTint = new THREE.Color(0x9dc2d8);
+  let currentFogNear = 36;
+  let currentFogFar = 86;
+  const currentFogTint = new THREE.Color(0x6d994d);
+  const tmpFogColor = new THREE.Color();
 
   const updateAtmosphere: ArenaEnvironmentHandle['updateAtmosphere'] = (
-    gameTimeHours,
     dt,
-    elapsed,
-    playerX,
-    playerZ,
     playerRadius,
     fogEnabled,
     visibilityDistance,
-    cameraFar,
-    scene,
-    hemiLight,
-    sunLight
+    scene
   ) => {
-    const playerGroundY = groundHeightAt(playerX, playerZ);
-    skyGroup.position.set(playerX, playerGroundY, playerZ);
-
-    // Радиус неба всегда строго меньше camera.far, чтобы светила и облака НИКОГДА не обрезались
-    const skyDist = Math.max(90, Math.min(300, cameraFar * 0.72));
-    skyDome.scale.setScalar(skyDist * 0.98);
-
-    // 1. Орбита Солнца и Луны (6:00 восход, 12:00 зенит, 18:00 закат, 24:00 полночь)
-    const sunAngle = ((gameTimeHours - 6) / 24) * Math.PI * 2;
-    const sunElev = Math.sin(sunAngle); // -1..+1
-    const daylight = smoothstep(-0.18, 0.28, sunElev);
-    const twilight = Math.max(0, 1 - Math.abs(sunElev) * 3.8);
-
-    // Оба светила проходят по наклонной северной дуге неба, оставаясь отчётливо видимыми над горизонтом
-    const sx = Math.cos(sunAngle) * skyDist * 0.88;
-    const sy = Math.sin(sunAngle) * skyDist * 0.48;
-    const sz = -skyDist * 0.44;
-    sunGroup.position.set(sx, sy, sz);
-    sunGroup.scale.setScalar(skyDist * 0.055);
-    sunGroup.visible = sy > -skyDist * 0.08;
-
-    const moonAngle = sunAngle + Math.PI;
-    const mx = Math.cos(moonAngle) * skyDist * 0.88;
-    const my = Math.sin(moonAngle) * skyDist * 0.48;
-    const mz = -skyDist * 0.44;
-    moonGroup.position.set(mx, my, mz);
-    moonGroup.scale.setScalar(skyDist * 0.044);
-    moonGroup.visible = my > -skyDist * 0.08;
-
-    // 2. Цвет неба
-    if (sunElev >= 0) {
-      tmpSkyCurrent.copy(tmpSkyDay).lerp(tmpSkyDawn, twilight * 0.72);
-    } else {
-      tmpSkyCurrent.copy(tmpSkyNight).lerp(tmpSkyDawn, twilight * 0.65);
-    }
-    skyUniforms.uHorizonColor.value.copy(tmpSkyCurrent);
-    tmpSkyZenith.copy(tmpSkyCurrent).multiplyScalar(daylight > 0.2 ? 0.68 : 0.38);
-    if (twilight > 0.05) {
-      tmpSkyZenith.lerp(tmpSkyNight, (1 - daylight) * 0.18);
-    }
-    skyUniforms.uZenithColor.value.copy(tmpSkyZenith);
-
-    // 3. Звёзды и плывущие облака
-    stars.scale.setScalar(skyDist * 0.92);
-    starMat.size = Math.max(2.0, skyDist * 0.018);
-    starMat.opacity = (1 - daylight) * 0.92;
-    stars.visible = starMat.opacity > 0.04;
-
-    cloudMat.opacity = 0.46 + daylight * 0.38;
-    cloudMat.color.setRGB(
-      0.72 + daylight * 0.25 + twilight * 0.08,
-      0.76 + daylight * 0.22,
-      0.84 + daylight * 0.15
-    );
-
-    for (let i = 0; i < cloudFormationCount; i++) {
-      const cloud = cloudSeeds[i];
-      cloud.angle += cloud.speed * dt;
-      const radius = cloud.distNorm * skyDist;
-      const x = Math.cos(cloud.angle) * radius;
-      const y = cloud.elevNorm * skyDist;
-      const z = Math.sin(cloud.angle) * radius;
-      const cloudScale = cloud.scale * skyDist;
-
-      // One camera-facing flat sprite per cloud formation; no extra meshes or shadow pass.
-      dummy.position.set(x, y, z);
-      dummy.lookAt(0, 0, 0);
-      dummy.rotateZ(Math.sin(elapsed * 0.08 + i) * 0.025);
-      dummy.scale.set(cloudScale * 5.2, cloudScale * 1.9, 1);
-      dummy.updateMatrix();
-      cloudsMesh.setMatrixAt(i, dummy.matrix);
-    }
-    cloudsMesh.instanceMatrix.needsUpdate = true;
-
-    // 4. Анимация прибоя на пляже
-    const waveOffset = Math.sin(elapsed * 1.45) * 0.06;
-    surfRing.position.y = 0.05 + waveOffset;
-    surfMat.opacity = 0.34 + (Math.sin(elapsed * 1.45) * 0.5 + 0.5) * 0.2;
-
-    // 5. Свет от солнца или луны
-    if (sunElev >= -0.05) {
-      const lx = Math.cos(sunAngle) * 180;
-      const ly = Math.max(36, Math.sin(sunAngle) * 200);
-      sunLight.position.set(playerX + lx, playerGroundY + ly, playerZ - 60);
-      tmpSunColor.copy(tmpSunDay).lerp(tmpSunWarm, twilight * 0.75);
-      sunLight.color.copy(tmpSunColor);
-      sunLight.intensity = 0.9 + daylight * 1.35;
-    } else {
-      const lx = -Math.cos(sunAngle) * 180;
-      const ly = Math.max(48, -Math.sin(sunAngle) * 180);
-      sunLight.position.set(playerX + lx, playerGroundY + ly, playerZ + 60);
-      sunLight.color.copy(tmpMoonLight);
-      sunLight.intensity = 0.85;
-    }
-
-    sunLight.target.position.set(playerX, playerGroundY, playerZ);
-    sunLight.target.updateMatrixWorld(true);
-
-    hemiLight.color.copy(tmpHemiSkyNight).lerp(tmpHemiSkyDay, daylight);
-    hemiLight.groundColor.copy(tmpHemiGroundNight).lerp(tmpHemiGroundDay, daylight);
-    hemiLight.intensity = 0.52 + daylight * 0.48;
-
-    // 6. Ближний туман по зонам — радиус соответствует зоне охвата миникарты и настройке дальности видимости
     if (!fogEnabled) {
       if (scene.fog !== null) scene.fog = null;
-    } else {
-      const zoneIdx = getZoneIndexForRadius(playerRadius);
-      const preset = ZONE_FOG_PRESETS[zoneIdx];
-      const fogRangeBase = Math.max(38, Math.min(115, visibilityDistance));
-      const targetNear = fogRangeBase * preset.nearRatio;
-      const targetFar = Math.max(targetNear + 18, fogRangeBase * preset.farRatio);
-
-      const lerpFactor = Math.min(1, dt * 2.5);
-      currentFogTint.lerp(preset.color, lerpFactor);
-      currentFogNear += (targetNear - currentFogNear) * lerpFactor;
-      currentFogFar += (targetFar - currentFogFar) * lerpFactor;
-
-      tmpFogColor.copy(currentFogTint).lerp(tmpSkyCurrent, 0.42);
-      if (!activeFog) {
-        activeFog = new THREE.Fog(tmpFogColor, currentFogNear, currentFogFar);
-      } else {
-        activeFog.color.copy(tmpFogColor);
-        activeFog.near = currentFogNear;
-        activeFog.far = currentFogFar;
-      }
-      if (scene.fog !== activeFog) {
-        scene.fog = activeFog;
-      }
+      return;
     }
+
+    const preset = ZONE_FOG_PRESETS[getZoneIndexForRadius(playerRadius)];
+    const fogRangeBase = Math.max(48, Math.min(170, visibilityDistance));
+    const targetNear = fogRangeBase * preset.nearRatio;
+    const targetFar = Math.max(targetNear + 24, fogRangeBase * preset.farRatio);
+    const lerpFactor = Math.min(1, dt * 1.8);
+
+    currentFogTint.lerp(preset.color, lerpFactor);
+    currentFogNear += (targetNear - currentFogNear) * lerpFactor;
+    currentFogFar += (targetFar - currentFogFar) * lerpFactor;
+    tmpFogColor.copy(currentFogTint);
+
+    if (!activeFog) {
+      activeFog = new THREE.Fog(tmpFogColor, currentFogNear, currentFogFar);
+    } else {
+      activeFog.color.copy(tmpFogColor);
+      activeFog.near = currentFogNear;
+      activeFog.far = currentFogFar;
+    }
+    if (scene.fog !== activeFog) scene.fog = activeFog;
   };
 
   return {
@@ -1142,7 +930,6 @@ export function createArenaEnvironment(
     dispose: () => {
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
-      texturesToDispose.forEach((texture) => texture.dispose());
     },
   };
 }

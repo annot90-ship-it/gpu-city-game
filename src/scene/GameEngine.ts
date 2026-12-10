@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   ALL_MOB_TYPES,
   ARENA_RADIUS,
@@ -357,7 +356,6 @@ export class GameEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private orbitControls: OrbitControls;
-  private hemiLight: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
   private isSoftwareGl: boolean;
   private fogEnabled = true;
@@ -381,7 +379,6 @@ export class GameEngine {
   private hudEmitAccum = 0;
   private minimapEmitAccum = 0;
   private lastHoverCheck = 0;
-  private shadowRefreshAccum = 0;
 
   // Прокачка, мана, экипировка, инвентарь (30 + до 8 сумок босса)
   private playerLevel = 1;
@@ -503,7 +500,7 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.24;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+    this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = false;
     this.renderer.shadowMap.type = THREE.BasicShadowMap;
     this.renderer.setSize(
@@ -517,14 +514,8 @@ export class GameEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x5fa6db);
-
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmremGenerator.fromScene(
-      new RoomEnvironment(),
-      0.04
-    ).texture;
-    pmremGenerator.dispose();
+    // Flat, low-cost background; no sky dome or PMREM environment-map precomputation.
+    this.scene.background = new THREE.Color(0x6fa8d4);
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -542,30 +533,14 @@ export class GameEngine {
     this.orbitControls.target.set(0, 1.05, 0);
     this.orbitControls.enabled = false;
 
-    this.hemiLight = new THREE.HemisphereLight(0xcce7ff, 0x4b5869, 1.0);
-    this.scene.add(this.hemiLight);
+    const hemiLight = new THREE.HemisphereLight(0xcce7d4, 0x465b3f, 1.2);
+    this.scene.add(hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff4db, 2.15);
+    // The only gameplay directional light is static; shadow rendering is disabled globally.
+    this.keyLight = new THREE.DirectionalLight(0xfff4db, 1.55);
     this.keyLight.position.set(18, 28, 14);
     this.keyLight.castShadow = false;
-    this.keyLight.shadow.mapSize.width = 1024;
-    this.keyLight.shadow.mapSize.height = 1024;
-    this.keyLight.shadow.camera.near = 1;
-    this.keyLight.shadow.camera.far = 260;
-    const d = 45;
-    this.keyLight.shadow.camera.left = -d;
-    this.keyLight.shadow.camera.right = d;
-    this.keyLight.shadow.camera.top = d;
-    this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.0005;
-    this.keyLight.shadow.autoUpdate = false;
-    this.keyLight.shadow.needsUpdate = true;
     this.scene.add(this.keyLight);
-    this.scene.add(this.keyLight.target);
-
-    const rimLight = new THREE.DirectionalLight(0x56ccf2, 0.88);
-    rimLight.position.set(-16, 12, -18);
-    this.scene.add(rimLight);
 
     const maxAniso = Math.min(2, this.renderer.capabilities.getMaxAnisotropy());
     this.textures = createProceduralTextures(maxAniso);
@@ -659,24 +634,12 @@ export class GameEngine {
     this.updateWorldRenderDistance();
   }
 
-  public setQuality(nextQuality: GraphicsQuality) {
-    if (nextQuality === 'low' || this.isSoftwareGl) {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-      this.keyLight.castShadow = false;
-      this.arenaEnv.setShadowsEnabled(false);
-    } else if (nextQuality === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-      this.renderer.shadowMap.enabled = false;
-      this.keyLight.castShadow = false;
-      this.arenaEnv.setShadowsEnabled(false);
-    } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-      this.renderer.shadowMap.enabled = true;
-      this.keyLight.castShadow = true;
-      this.keyLight.shadow.needsUpdate = true;
-      this.arenaEnv.setShadowsEnabled(true);
-    }
+  public setQuality(_nextQuality: GraphicsQuality) {
+    // Keep the UI quality selection, but always use the low-cost renderer settings.
+    this.renderer.setPixelRatio(1);
+    this.renderer.shadowMap.enabled = false;
+    this.keyLight.castShadow = false;
+    this.arenaEnv.setShadowsEnabled(false);
     this.updateWorldRenderDistance();
     this.renderer.setSize(
       this.container.clientWidth || window.innerWidth,
@@ -1042,13 +1005,9 @@ export class GameEngine {
     return entity;
   }
 
-  private getGroundedEntityY(x: number, z: number, footRadius = 0.36): number {
-    const c = groundHeightAt(x, z);
-    const n = groundHeightAt(x, z - footRadius);
-    const s = groundHeightAt(x, z + footRadius);
-    const e = groundHeightAt(x + footRadius, z);
-    const w = groundHeightAt(x - footRadius, z);
-    return Math.max(c, (n + s + e + w) * 0.25) + 0.02;
+  private getGroundedEntityY(x: number, z: number, _footRadius = 0.36): number {
+    // Physics samples the exact same indexed triangles as the visible terrainMesh.
+    return groundHeightAt(x, z) + 0.02;
   }
 
   private resolveWorldObstacleCollision(
@@ -3247,34 +3206,16 @@ export class GameEngine {
     this.elapsed += dt;
     // Суточный цикл: 1 игровой час = 10 реальных минут (600 секунд)
     this.gameTimeHours = (this.gameTimeHours + dt / 600) % 24;
-    const px = this.player ? this.player.root.position.x : 0;
-    const pz = this.player ? this.player.root.position.z : 0;
-    const pr = Math.hypot(px, pz);
+    const playerRadius = this.player
+      ? Math.hypot(this.player.root.position.x, this.player.root.position.z)
+      : 0;
     this.arenaEnv.updateAtmosphere(
-      this.gameTimeHours,
       dt,
-      this.elapsed,
-      px,
-      pz,
-      pr,
+      playerRadius,
       this.fogEnabled,
       this.visibilityDistance,
-      this.camera.far,
-      this.scene,
-      this.hemiLight,
-      this.keyLight
+      this.scene
     );
-
-    // The environment casters are static; refresh the directional shadow map only occasionally.
-    if (this.renderer.shadowMap.enabled && this.keyLight.castShadow) {
-      this.shadowRefreshAccum += dt;
-      if (this.shadowRefreshAccum >= 4) {
-        this.shadowRefreshAccum = 0;
-        this.keyLight.shadow.needsUpdate = true;
-      }
-    } else {
-      this.shadowRefreshAccum = 0;
-    }
 
     this.arenaEnv.daisRing.rotation.z = this.elapsed * 0.25;
     for (const r of this.pulseRings) {
