@@ -380,7 +380,6 @@ export class GameEngine {
   private elapsed = 0;
   private hudEmitAccum = 0;
   private minimapEmitAccum = 0;
-  private farMobAccum = 0;
   private lastHoverCheck = 0;
 
   // Прокачка, мана, экипировка, инвентарь (30 + до 8 сумок босса)
@@ -645,10 +644,15 @@ export class GameEngine {
     }
   }
 
+  private updateWorldRenderDistance() {
+    // Keep the far plane bounded even when the fog/visibility slider is turned up.
+    this.camera.far = THREE.MathUtils.clamp(this.visibilityDistance + 70, 140, 220);
+    this.camera.updateProjectionMatrix();
+  }
+
   public setVisibilityDistance(meters: number) {
     this.visibilityDistance = THREE.MathUtils.clamp(meters, 35, 220);
-    this.camera.far = Math.max(160, this.visibilityDistance + 140);
-    this.camera.updateProjectionMatrix();
+    this.updateWorldRenderDistance();
   }
 
   public setQuality(nextQuality: GraphicsQuality) {
@@ -668,8 +672,7 @@ export class GameEngine {
       this.keyLight.castShadow = true;
       this.arenaEnv.setShadowsEnabled(true);
     }
-    this.camera.far = Math.max(160, this.visibilityDistance + 140);
-    this.camera.updateProjectionMatrix();
+    this.updateWorldRenderDistance();
     this.renderer.setSize(
       this.container.clientWidth || window.innerWidth,
       this.container.clientHeight || window.innerHeight
@@ -2875,14 +2878,9 @@ export class GameEngine {
       }
     }
 
-    // 3. Обновление мобов с позонным отсечением и туманом для 2-ядерного Pentium
-    this.farMobAccum += dt;
-    const updateFarMobs = this.farMobAccum >= 0.25;
-    const farDt = updateFarMobs ? this.farMobAccum : 0;
-    if (updateFarMobs) this.farMobAccum = 0;
-
-    const visRadius = this.visibilityDistance;
-    const activeSimRadius = Math.min(visRadius * 0.88, 76);
+    // 3. Mob rendering is capped at 80m and full AI/animation at 72m.
+    const mobRenderRadius = Math.min(this.visibilityDistance, 80);
+    const activeSimRadius = Math.min(mobRenderRadius, 72);
     const px = player ? player.root.position.x : 0;
     const pz = player ? player.root.position.z : 0;
 
@@ -2893,9 +2891,13 @@ export class GameEngine {
       );
       const nearZone = Math.abs(mob.level - playerZone) <= 1;
 
+      // Keep the root on the real terrain height on every frame, even outside the active AI radius.
+      mob.root.position.y =
+        groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
+
       if (mob.dead) {
-        mob.root.visible = nearZone && distToPlayer <= visRadius;
-        if (mob.fbxMob && mob.root.visible) {
+        mob.root.visible = nearZone && distToPlayer <= mobRenderRadius;
+        if (mob.fbxMob && mob.root.visible && distToPlayer <= activeSimRadius) {
           this.fbxMobRegistry.playState(mob.fbxMob, 'death');
           mob.fbxMob.mixer.update(dt);
         }
@@ -2922,14 +2924,12 @@ export class GameEngine {
         continue;
       }
 
-      const isVisible = nearZone && distToPlayer <= visRadius;
+      const isVisible = nearZone && distToPlayer <= mobRenderRadius;
       mob.root.visible = isVisible;
-      if (!isVisible) continue;
+      if (!isVisible || distToPlayer > activeSimRadius) continue;
 
-      if (distToPlayer > activeSimRadius && !updateFarMobs) {
-        continue;
-      }
-      const stepDt = distToPlayer > activeSimRadius ? farDt : dt;
+      // Distant mobs are rendered only; no pathfinding/combat decisions or mixer updates run for them.
+      const stepDt = dt;
 
       if (mob.slowTimer > 0) mob.slowTimer = Math.max(0, mob.slowTimer - stepDt);
       if (mob.attackCooldownTimer > 0) {
