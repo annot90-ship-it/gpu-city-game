@@ -455,8 +455,7 @@ export function loadNatureAsync(
   );
 
   const blockingPlacements = placements.filter((placement) => placement.colliderRadius > 0);
-  const blockingPlacements = placements.filter((placement) => placement.colliderRadius > 0);
-  const resolveObstacleCollision = (
+    const resolveObstacleCollision = (
     position: THREE.Vector3,
     entityRadius: number
   ): boolean => {
