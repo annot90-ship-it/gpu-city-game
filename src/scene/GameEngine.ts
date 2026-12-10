@@ -714,9 +714,9 @@ export class GameEngine {
     }
 
     const boltGeo = new THREE.SphereGeometry(0.18, 7, 7);
-    const boltMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
     for (let i = 0; i < 24; i++) {
-      const mat = boltMat;
+      // Per-projectile materials preserve independent ally/enemy orb colors; created only once for the pool.
+      const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
       const mesh = new THREE.Mesh(boltGeo, mat);
       mesh.visible = false;
       this.arenaGroup.add(mesh);
@@ -1124,6 +1124,7 @@ export class GameEngine {
     const spawnZ = _v1.z;
 
     const root = new THREE.Group();
+    root.visible = false; // The first simulation tick enables only mobs inside the 45m active radius.
     root.position.set(spawnX, this.getGroundedEntityY(spawnX, spawnZ, 0.4), spawnZ);
     root.add(rig.root);
 
@@ -3489,9 +3490,9 @@ export class GameEngine {
 
     const targetMob =
       (this.selectedTargetId &&
-        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead && m.root.visible)) ||
       (this.hoveredMobId &&
-        this.mobs.find((m) => m.id === this.hoveredMobId && !m.dead)) ||
+        this.mobs.find((m) => m.id === this.hoveredMobId && !m.dead && m.root.visible)) ||
       null;
 
     const target: TargetSummary | null =
