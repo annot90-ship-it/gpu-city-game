@@ -303,6 +303,7 @@ export class FbxMobRegistry {
     const asset = this.assets.get(variantId);
     if (!asset) return null;
 
+    // Per-variant templates are loaded once; each clone shares cached geometry/material/texture resources.
     const cloned = SkeletonUtils.clone(asset.template) as THREE.Group;
     const tierSpec = MOB_TIER_SPECS[tier];
     cloned.scale.setScalar(tierSpec.scaleMult);

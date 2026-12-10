@@ -98,6 +98,10 @@ interface AllyActor {
   formLocalZ: number;
   stateLabel: 'idle' | 'walking' | 'running' | 'attacking' | 'dead';
   ringMesh: THREE.Mesh;
+  animationAccumulator: number;
+  animationPhase: 0 | 1;
+  aiThinkTimer: number;
+  aiTarget: MobActor | null;
 }
 
 interface MobActor {
@@ -131,6 +135,8 @@ interface MobActor {
   respawnTimer: number;
   yaw: number;
   walkPhase: number;
+  animationAccumulator: number;
+  animationPhase: 0 | 1;
 }
 
 type ProjectileKind = 'skull' | 'arrow' | 'orb' | 'wand';
@@ -241,6 +247,7 @@ function createBlueSkullMesh(gradientMap?: THREE.DataTexture): THREE.Group {
     new THREE.ConeGeometry(0.28, 0.95, 7),
     flameOuterMat
   );
+  flameMain.userData.isProjectileFlame = true;
   flameMain.rotation.x = -Math.PI / 2;
   flameMain.position.set(0, 0, -0.45);
   g.add(flameMain);
@@ -250,6 +257,7 @@ function createBlueSkullMesh(gradientMap?: THREE.DataTexture): THREE.Group {
     new THREE.ConeGeometry(0.17, 0.72, 6),
     flameInnerMat
   );
+  flameCore.userData.isProjectileFlame = true;
   flameCore.rotation.x = -Math.PI / 2;
   flameCore.position.set(0, 0.02, -0.38);
   g.add(flameCore);
@@ -259,6 +267,7 @@ function createBlueSkullMesh(gradientMap?: THREE.DataTexture): THREE.Group {
     new THREE.ConeGeometry(0.14, 0.58, 5),
     flameOuterMat
   );
+  flameWispTop.userData.isProjectileFlame = true;
   flameWispTop.rotation.x = -Math.PI / 2 + 0.18;
   flameWispTop.position.set(0, 0.15, -0.34);
   g.add(flameWispTop);
@@ -267,6 +276,27 @@ function createBlueSkullMesh(gradientMap?: THREE.DataTexture): THREE.Group {
   g.userData.flames = flames;
   g.scale.setScalar(1.18);
   return g;
+}
+
+function cloneBlueSkullMesh(template: THREE.Group): THREE.Group {
+  // Object3D.clone JSON-copies userData; remove its circular Mesh references during the clone.
+  const templateFlames = template.userData.flames;
+  delete template.userData.flames;
+  let cloned: THREE.Group;
+  try {
+    cloned = template.clone(true) as THREE.Group;
+  } finally {
+    template.userData.flames = templateFlames;
+  }
+
+  const flames: THREE.Mesh[] = [];
+  cloned.traverse((child) => {
+    if (child.userData.isProjectileFlame && (child as THREE.Mesh).isMesh) {
+      flames.push(child as THREE.Mesh);
+    }
+  });
+  cloned.userData.flames = flames;
+  return cloned;
 }
 
 function createArrowMesh(): THREE.Group {
@@ -374,6 +404,10 @@ export class GameEngine {
   private mode: AppMode = 'arena';
   private destroyed = false;
   private frameId = 0;
+  private simulationFrame = 0;
+  private nextAllyThinkSlot = 0;
+  private nextAllyAnimationPhase: 0 | 1 = 0;
+  private nextMobAnimationPhase: 0 | 1 = 0;
   private lastTime = performance.now();
   private elapsed = 0;
   private hudEmitAccum = 0;
@@ -438,6 +472,7 @@ export class GameEngine {
 
   // Пулы снарядов и эффектов
   private projectiles: Projectile[] = [];
+  private companionRingMaterials = new Map<number, THREE.MeshBasicMaterial>();
   private pulseRings: PulseRing[] = [];
   private sharedShadowGeo: THREE.PlaneGeometry;
   private sharedShadowMat: THREE.MeshBasicMaterial;
@@ -648,8 +683,10 @@ export class GameEngine {
   }
 
   private initPools() {
+    // Pre-warmed pools: firing only reuses an inactive object; no per-shot Mesh/PointLight allocation.
+    const skullTemplate = createBlueSkullMesh(this.textures.toonGradient);
     for (let i = 0; i < 16; i++) {
-      const mesh = createBlueSkullMesh(this.textures.toonGradient);
+      const mesh = i === 0 ? skullTemplate : cloneBlueSkullMesh(skullTemplate);
       mesh.visible = false;
       this.arenaGroup.add(mesh);
       this.projectiles.push({
@@ -665,8 +702,10 @@ export class GameEngine {
       });
     }
 
+    const arrowTemplate = createArrowMesh();
     for (let i = 0; i < 28; i++) {
-      const mesh = createArrowMesh();
+      // Mesh.clone keeps the template geometry/material references shared by all pooled arrows.
+      const mesh = i === 0 ? arrowTemplate : arrowTemplate.clone(true);
       mesh.visible = false;
       this.arenaGroup.add(mesh);
       this.projectiles.push({
@@ -684,6 +723,7 @@ export class GameEngine {
 
     const boltGeo = new THREE.SphereGeometry(0.18, 7, 7);
     for (let i = 0; i < 24; i++) {
+      // Per-projectile materials preserve independent ally/enemy orb colors; created only once for the pool.
       const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
       const mesh = new THREE.Mesh(boltGeo, mat);
       mesh.visible = false;
@@ -703,8 +743,9 @@ export class GameEngine {
 
     const wandGeo = new THREE.ConeGeometry(0.14, 0.56, 6);
     wandGeo.rotateX(Math.PI / 2);
+    const wandMat = new THREE.MeshBasicMaterial({ color: 0x60a5fa });
     for (let i = 0; i < 16; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x60a5fa });
+      const mat = wandMat;
       const mesh = new THREE.Mesh(wandGeo, mat);
       mesh.visible = false;
       this.arenaGroup.add(mesh);
@@ -927,18 +968,52 @@ export class GameEngine {
         : modelId === 'mage'
         ? 0xc084fc
         : 0x2dd4bf;
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: ringColor,
-      transparent: true,
-      opacity: team === 'player' ? 0.78 : 0.55,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
+    let ringMat: THREE.MeshBasicMaterial;
+    if (team === 'ally') {
+      let cached = this.companionRingMaterials.get(ringColor);
+      if (!cached) {
+        cached = new THREE.MeshBasicMaterial({
+          color: ringColor,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        this.companionRingMaterials.set(ringColor, cached);
+      }
+      ringMat = cached;
+    } else {
+      ringMat = new THREE.MeshBasicMaterial({
+        color: ringColor,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+    }
     const ringMesh = new THREE.Mesh(this.sharedRingGeo, ringMat);
     ringMesh.position.y = 0.022;
     root.add(ringMesh);
 
     this.arenaGroup.add(root);
+    if (team === 'ally') {
+      // Shadows are disabled for all summoned skeleton meshes, including attached weapons.
+      root.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) {
+          child.castShadow = false;
+          child.receiveShadow = false;
+        }
+      });
+    }
+
+    const entitySequence = this.nextEntitySeq++;
+    const animationPhase =
+      team === 'ally' ? this.nextAllyAnimationPhase : 0;
+    if (team === 'ally') {
+      this.nextAllyAnimationPhase = animationPhase === 0 ? 1 : 0;
+    }
+    const aiSlot =
+      team === 'ally' ? this.nextAllyThinkSlot++ % 18 : 0;
 
     const isMage = modelId === 'mage';
     const isCrossbow = modelId === 'rogue';
@@ -959,7 +1034,7 @@ export class GameEngine {
           );
 
     const entity: AllyActor = {
-      id: `${team}_${modelId}_${this.nextEntitySeq++}`,
+      id: `${team}_${modelId}_${entitySequence}`,
       modelId,
       team,
       root,
@@ -967,6 +1042,10 @@ export class GameEngine {
       mixer: spawned.mixer,
       actions: spawned.actions,
       currentClip: '',
+      animationAccumulator: 0,
+      animationPhase,
+      aiThinkTimer: team === 'ally' ? aiSlot * (0.15 / 18) : 0,
+      aiTarget: null,
       hp: baseHp,
       maxHp: baseHp,
       speed: team === 'player' ? 7.8 : 9.2,
@@ -1053,6 +1132,7 @@ export class GameEngine {
     const spawnZ = _v1.z;
 
     const root = new THREE.Group();
+    root.visible = false; // The first simulation tick enables only mobs inside the 45m active radius.
     root.position.set(spawnX, this.getGroundedEntityY(spawnX, spawnZ, 0.4), spawnZ);
     root.add(rig.root);
 
@@ -1093,6 +1173,9 @@ export class GameEngine {
       ? spec.miniBossTitle
       : `${tierSpec.label} ${spec.name.toLowerCase()}`;
 
+    const animationPhase = this.nextMobAnimationPhase;
+    this.nextMobAnimationPhase = animationPhase === 0 ? 1 : 0;
+
     return {
       id: `mob_${typeId}_${tier}_${this.nextEntitySeq++}`,
       typeId,
@@ -1127,6 +1210,8 @@ export class GameEngine {
       respawnTimer: 0,
       yaw: Math.random() * Math.PI * 2,
       walkPhase: Math.random() * Math.PI * 2,
+      animationAccumulator: 0,
+      animationPhase,
     };
   }
   private playAllyClip(
@@ -1165,7 +1250,10 @@ export class GameEngine {
   private destroyAlly(actor: AllyActor) {
     actor.mixer.stopAllAction();
     this.arenaGroup.remove(actor.root);
-    (actor.ringMesh.material as THREE.Material).dispose();
+    // Summoned allies share one cached ring material per class color.
+    if (actor.team === 'player') {
+      (actor.ringMesh.material as THREE.Material).dispose();
+    }
   }
 
   private destroyMob(mob: MobActor) {
@@ -1753,7 +1841,9 @@ export class GameEngine {
 
     const targetMob =
       (this.selectedTargetId &&
-        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+        this.mobs.find(
+          (m) => m.id === this.selectedTargetId && !m.dead && m.root.visible
+        )) ||
       this.findNearestMob(this.cursorGroundPos, 4.5) ||
       this.findNearestMob(this.player.root.position, 24);
 
@@ -1811,7 +1901,7 @@ export class GameEngine {
     this.spawnPulseRing(px, pz, 0xf59e0b, 3.2);
     const dmg = Math.round(this.stats.spellPower * 1.05);
     for (const mob of this.mobs) {
-      if (mob.dead) continue;
+      if (mob.dead || !mob.root.visible) continue;
       const dist = Math.hypot(mob.root.position.x - px, mob.root.position.z - pz);
       if (dist <= 3.6) {
         this.applyDamageToMob(mob, dmg, true);
@@ -1947,7 +2037,9 @@ export class GameEngine {
 
         const targetMob =
           (this.selectedTargetId &&
-            this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+            this.mobs.find(
+              (m) => m.id === this.selectedTargetId && !m.dead && m.root.visible
+            )) ||
           this.findNearestMob(this.cursorGroundPos, 4.5) ||
           this.findNearestMob(this.player.root.position, 24);
         const dmg = Math.round(this.stats.spellPower * 0.72);
@@ -2083,7 +2175,7 @@ export class GameEngine {
         this.spawnPulseRing(px, pz, 0x818cf8, 7.2);
         const novaDmg = Math.round(this.stats.spellPower * 1.45);
         for (const mob of this.mobs) {
-          if (mob.dead) continue;
+          if (mob.dead || !mob.root.visible) continue;
           const d = Math.hypot(mob.root.position.x - px, mob.root.position.z - pz);
           if (d <= 7.5) {
             mob.slowTimer = 4.0;
@@ -2244,7 +2336,7 @@ export class GameEngine {
     let best: MobActor | null = null;
     let bestDistSq = maxDist * maxDist;
     for (const m of this.mobs) {
-      if (m.dead) continue;
+      if (m.dead || !m.root.visible) continue;
       const dx = m.root.position.x - pos.x;
       const dz = m.root.position.z - pos.z;
       const dSq = dx * dx + dz * dz;
@@ -2467,13 +2559,121 @@ export class GameEngine {
     );
   }
 
+  private thinkAlly(actor: AllyActor, playerInSafeZone: boolean) {
+    const isRangedUnit = actor.modelId === 'rogue' || actor.modelId === 'mage';
+    const target = playerInSafeZone
+      ? null
+      : this.findNearestMob(actor.root.position, isRangedUnit ? 14.5 : 11.5);
+    actor.aiTarget = target;
+    if (!target) return;
+
+    const dx = target.root.position.x - actor.root.position.x;
+    const dz = target.root.position.z - actor.root.position.z;
+    if (dx * dx + dz * dz > actor.attackRange * actor.attackRange) return;
+    if (actor.attackCooldownTimer > 0) return;
+
+    const spec = MODEL_SPECS[actor.modelId];
+    const targetYaw = Math.atan2(dx, dz);
+    actor.yaw += normalizeAngleDiff(targetYaw, actor.yaw) * 0.35;
+    actor.root.rotation.y = actor.yaw;
+
+    const clip =
+      spec.attackClips[Math.floor(Math.random() * spec.attackClips.length)];
+    actor.stateLabel = 'attacking';
+    actor.attackCooldownTimer = actor.attackCooldown;
+    actor.actionLockTimer = 0.62;
+    actor.windupTimer = 0.3;
+    actor.pendingTargetId = target.id;
+    this.playAllyClip(actor, clip, true, 1.2);
+  }
+
+  private updateAllyFormationMovement(
+    actor: AllyActor,
+    player: AllyActor,
+    playerInSafeZone: boolean,
+    pCos: number,
+    pSin: number,
+    dt: number
+  ) {
+    const selectedTarget =
+      !playerInSafeZone &&
+      actor.aiTarget &&
+      !actor.aiTarget.dead &&
+      actor.aiTarget.root.visible
+        ? actor.aiTarget
+        : null;
+    const isRangedUnit = actor.modelId === 'rogue' || actor.modelId === 'mage';
+
+    if (selectedTarget) {
+      const dx = selectedTarget.root.position.x - actor.root.position.x;
+      const dz = selectedTarget.root.position.z - actor.root.position.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist <= actor.attackRange) {
+        const targetYaw = Math.atan2(dx, dz);
+        actor.yaw += normalizeAngleDiff(targetYaw, actor.yaw) * Math.min(1, dt * 12);
+        actor.root.rotation.y = actor.yaw;
+        actor.stateLabel = 'idle';
+        this.playAllyClip(actor, MODEL_SPECS[actor.modelId].defaultIdleClip, false, 1.0);
+        return;
+      }
+
+      if (!isRangedUnit) {
+        // Melee minions keep chasing the last selected target between AI ticks.
+        this.steerAllyToward(actor, selectedTarget.root.position.x, selectedTarget.root.position.z, dt, dist > 4.0);
+        return;
+      }
+    }
+
+    const tx =
+      player.root.position.x +
+      pSin * actor.formLocalZ +
+      pCos * actor.formLocalX;
+    const tz =
+      player.root.position.z +
+      pCos * actor.formLocalZ -
+      pSin * actor.formLocalX;
+    const distToSlot = Math.hypot(
+      tx - actor.root.position.x,
+      tz - actor.root.position.z
+    );
+    // Keep the original ranged-unit formation dead zone while melee/no-target units use 0.6m.
+    const formationThreshold = selectedTarget && isRangedUnit ? 0.7 : 0.6;
+
+    if (distToSlot > formationThreshold) {
+      this.steerAllyToward(actor, tx, tz, dt, distToSlot > 3.8);
+    } else {
+      actor.yaw +=
+        normalizeAngleDiff(player.yaw, actor.yaw) * Math.min(1, dt * 6);
+      actor.root.rotation.y = actor.yaw;
+      actor.stateLabel = 'idle';
+      this.playAllyClip(actor, MODEL_SPECS[actor.modelId].defaultIdleClip, false, 1.0);
+    }
+  }
+
   private updateAllyCommon(actor: AllyActor, dt: number) {
-    actor.mixer.update(dt);
+    actor.animationAccumulator += dt;
+    if (
+      actor.team === 'player' ||
+      (this.simulationFrame & 1) === actor.animationPhase
+    ) {
+      actor.mixer.update(actor.animationAccumulator);
+      actor.animationAccumulator = 0;
+    }
     if (actor.attackCooldownTimer > 0) {
       actor.attackCooldownTimer = Math.max(0, actor.attackCooldownTimer - dt);
     }
     if (actor.actionLockTimer > 0) {
       actor.actionLockTimer = Math.max(0, actor.actionLockTimer - dt);
+    }
+  }
+
+  private updateFbxMobMixer(mob: MobActor, dt: number) {
+    if (!mob.fbxMob) return;
+    mob.animationAccumulator += dt;
+    if ((this.simulationFrame & 1) === mob.animationPhase) {
+      mob.fbxMob.mixer.update(mob.animationAccumulator);
+      mob.animationAccumulator = 0;
     }
   }
 
@@ -2488,7 +2688,7 @@ export class GameEngine {
         ? 'move'
         : 'idle';
       this.fbxMobRegistry.playState(mob.fbxMob, nextState);
-      mob.fbxMob.mixer.update(dt);
+      this.updateFbxMobMixer(mob, dt);
       return;
     }
 
@@ -2582,6 +2782,7 @@ export class GameEngine {
   }
 
   private updateArenaSimulation(dt: number) {
+    this.simulationFrame += 1;
     if (this.spellCooldown > 0) {
       this.spellCooldown = Math.max(0, this.spellCooldown - dt);
     }
@@ -2698,7 +2899,8 @@ export class GameEngine {
       }
     }
 
-    // 2. Спутники-скелеты (танки впереди, миньоны по центру, арбалетчики и маги сзади!)
+    // 2. Summoned squad: stagger target/formation decisions at 150ms per ally;
+    // movement and terrain grounding remain frame-by-frame and use the math sampler.
     const pCos = player ? Math.cos(player.yaw) : 1;
     const pSin = player ? Math.sin(player.yaw) : 0;
 
@@ -2710,18 +2912,15 @@ export class GameEngine {
         ally.hp = Math.min(ally.maxHp, ally.hp + 12 * dt);
       }
 
-      const spec = MODEL_SPECS[ally.modelId];
-
       if (ally.windupTimer > 0) {
-        ally.windupTimer -= dt;
+        ally.windupTimer = Math.max(0, ally.windupTimer - dt);
         if (ally.windupTimer <= 0 && ally.pendingTargetId) {
           const target = this.mobs.find(
-            (m) => m.id === ally.pendingTargetId && !m.dead
+            (m) => m.id === ally.pendingTargetId && !m.dead && m.root.visible
           );
           ally.pendingTargetId = null;
           if (target) {
             if (ally.modelId === 'rogue') {
-              // Полноценный выстрел из арбалета с полётом стрелы
               this.fireProjectile(
                 'arrow',
                 ally.root.position,
@@ -2755,114 +2954,58 @@ export class GameEngine {
         continue;
       }
 
-      if (ally.actionLockTimer > 0) continue;
-
-      const isRangedUnit = ally.modelId === 'rogue' || ally.modelId === 'mage';
-      const searchRange = isRangedUnit ? 14.5 : 11.5;
-      const mobTarget = playerInSafeZone
-        ? null
-        : this.findNearestMob(ally.root.position, searchRange);
-
-      if (mobTarget) {
-        const dx = mobTarget.root.position.x - ally.root.position.x;
-        const dz = mobTarget.root.position.z - ally.root.position.z;
-        const dist = Math.hypot(dx, dz);
-
-        if (dist <= ally.attackRange) {
-          const targetYaw = Math.atan2(dx, dz);
-          ally.yaw +=
-            normalizeAngleDiff(targetYaw, ally.yaw) * Math.min(1, dt * 12);
-          ally.root.rotation.y = ally.yaw;
-
-          if (ally.attackCooldownTimer <= 0) {
-            const clip =
-              spec.attackClips[
-                Math.floor(Math.random() * spec.attackClips.length)
-              ];
-            ally.stateLabel = 'attacking';
-            ally.attackCooldownTimer = ally.attackCooldown;
-            ally.actionLockTimer = 0.62;
-            ally.windupTimer = 0.3;
-            ally.pendingTargetId = mobTarget.id;
-            this.playAllyClip(ally, clip, true, 1.2);
-          } else {
-            ally.stateLabel = 'idle';
-            this.playAllyClip(ally, spec.defaultIdleClip, false, 1.0);
-          }
-        } else if (!isRangedUnit) {
-          // Танки и миньоны бегут вперёд в ближний бой
-          this.steerAllyToward(
-            ally,
-            mobTarget.root.position.x,
-            mobTarget.root.position.z,
-            dt,
-            dist > 4.0
-          );
-        } else if (player && !player.dead) {
-          // Дальний бой (арбалетчики и маги) держится позади некроманта, пока враг не в радиусе выстрела
-          const tx =
-            player.root.position.x +
-            pSin * ally.formLocalZ +
-            pCos * ally.formLocalX;
-          const tz =
-            player.root.position.z +
-            pCos * ally.formLocalZ -
-            pSin * ally.formLocalX;
-          const distToSlot = Math.hypot(
-            tx - ally.root.position.x,
-            tz - ally.root.position.z
-          );
-          if (distToSlot > 0.7) {
-            this.steerAllyToward(ally, tx, tz, dt, distToSlot > 3.8);
-          }
-        }
-      } else if (player && !player.dead) {
-        const tx =
-          player.root.position.x +
-          pSin * ally.formLocalZ +
-          pCos * ally.formLocalX;
-        const tz =
-          player.root.position.z +
-          pCos * ally.formLocalZ -
-          pSin * ally.formLocalX;
-        const distToSlot = Math.hypot(
-          tx - ally.root.position.x,
-          tz - ally.root.position.z
-        );
-
-        if (distToSlot > 0.6) {
-          this.steerAllyToward(ally, tx, tz, dt, distToSlot > 3.8);
-        } else {
-          ally.yaw +=
-            normalizeAngleDiff(player.yaw, ally.yaw) * Math.min(1, dt * 6);
-          ally.root.rotation.y = ally.yaw;
-          ally.stateLabel = 'idle';
-          this.playAllyClip(ally, spec.defaultIdleClip, false, 1.0);
+      ally.aiThinkTimer -= dt;
+      if (ally.aiThinkTimer <= 0) {
+        // Reset even while action-locked so a long cast cannot create a catch-up burst.
+        ally.aiThinkTimer += 0.15;
+        if (ally.aiThinkTimer <= 0) ally.aiThinkTimer = 0.15;
+        if (ally.actionLockTimer <= 0) {
+          this.thinkAlly(ally, playerInSafeZone);
         }
       }
+
+      if (ally.actionLockTimer > 0 || !player || player.dead) continue;
+      this.updateAllyFormationMovement(
+        ally,
+        player,
+        playerInSafeZone,
+        pCos,
+        pSin,
+        dt
+      );
     }
 
-    // 3. Mob rendering is capped at 80m; full AI/animation stays within 68m.
-    const mobRenderRadius = Math.min(this.visibilityDistance, 80);
-    const activeSimRadius = Math.min(mobRenderRadius, 68);
+    // 3. Wild enemies are fully culled beyond 45m: no AI, mixer, or terrain work.
+    const mobActiveRadiusSq = 45 * 45;
     const px = player ? player.root.position.x : 0;
     const pz = player ? player.root.position.z : 0;
 
     for (const mob of this.mobs) {
-      const distToPlayer = Math.hypot(
-        mob.root.position.x - px,
-        mob.root.position.z - pz
-      );
+      const dxToPlayer = mob.root.position.x - px;
+      const dzToPlayer = mob.root.position.z - pz;
+      const distToPlayerSq =
+        dxToPlayer * dxToPlayer + dzToPlayer * dzToPlayer;
       const nearZone = Math.abs(mob.level - playerZone) <= 1;
+      const isVisible = nearZone && distToPlayerSq <= mobActiveRadiusSq;
+      mob.root.visible = isVisible;
 
-      // Keep the root on the real terrain height on every frame, even outside the active AI radius.
+      if (!isVisible) {
+        // Do not retain a target reference to a mob which has left the active world radius.
+        if (this.selectedTargetId === mob.id) this.selectedTargetId = null;
+        if (this.hoveredMobId === mob.id) this.hoveredMobId = null;
+        // Respawn time is just a counter; expensive AI and animation stay fully paused.
+        if (mob.dead && mob.respawnTimer > 0) {
+          mob.respawnTimer = Math.max(0, mob.respawnTimer - dt);
+        }
+        continue;
+      }
+
       mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
 
       if (mob.dead) {
-        mob.root.visible = nearZone && distToPlayer <= mobRenderRadius;
-        if (mob.fbxMob && mob.root.visible && distToPlayer <= activeSimRadius) {
+        if (mob.fbxMob) {
           this.fbxMobRegistry.playState(mob.fbxMob, 'death');
-          mob.fbxMob.mixer.update(dt);
+          this.updateFbxMobMixer(mob, dt);
           mob.root.position.y = groundHeightAt(mob.root.position.x, mob.root.position.z) + 0.02;
         }
         mob.respawnTimer -= dt;
@@ -2884,15 +3027,13 @@ export class GameEngine {
             this.fbxMobRegistry.playState(mob.fbxMob, 'idle');
           }
           mob.ringMesh.visible = true;
+          mob.root.visible = isVisible;
         }
         continue;
       }
 
-      const isVisible = nearZone && distToPlayer <= mobRenderRadius;
+      // Visibility was already evaluated against the strict 45m active radius above.
       mob.root.visible = isVisible;
-      if (!isVisible || distToPlayer > activeSimRadius) continue;
-
-      // Distant mobs are rendered only; no pathfinding/combat decisions or mixer updates run for them.
       const stepDt = dt;
 
       if (mob.slowTimer > 0) mob.slowTimer = Math.max(0, mob.slowTimer - stepDt);
@@ -3070,7 +3211,7 @@ export class GameEngine {
       if (!hit) {
         if (p.team === 'ally') {
           for (const m of this.mobs) {
-            if (m.dead) continue;
+            if (m.dead || !m.root.visible) continue;
             const hitRadSq =
               m.tier === 'boss' ? 1.8 : m.tier === 'miniboss' ? 1.45 : 0.95;
             const dSq =
@@ -3086,7 +3227,7 @@ export class GameEngine {
               if (p.aoeSplash) {
                 this.spawnPulseRing(p.pos.x, p.pos.z, 0x38bdf8, 4.5);
                 for (const other of this.mobs) {
-                  if (other.dead || other.id === m.id) continue;
+                  if (other.dead || !other.root.visible || other.id === m.id) continue;
                   const od = Math.hypot(
                     other.root.position.x - p.pos.x,
                     other.root.position.z - p.pos.z
@@ -3168,9 +3309,13 @@ export class GameEngine {
     // 6. Кольцо выделенной цели и прицел
     const targetMob =
       (this.selectedTargetId &&
-        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+        this.mobs.find(
+          (m) => m.id === this.selectedTargetId && !m.dead && m.root.visible
+        )) ||
       (this.hoveredMobId &&
-        this.mobs.find((m) => m.id === this.hoveredMobId && !m.dead)) ||
+        this.mobs.find(
+          (m) => m.id === this.hoveredMobId && !m.dead && m.root.visible
+        )) ||
       null;
     if (targetMob && targetMob.root.visible) {
       this.targetHighlightMesh.visible = true;
@@ -3355,9 +3500,9 @@ export class GameEngine {
 
     const targetMob =
       (this.selectedTargetId &&
-        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead && m.root.visible)) ||
       (this.hoveredMobId &&
-        this.mobs.find((m) => m.id === this.hoveredMobId && !m.dead)) ||
+        this.mobs.find((m) => m.id === this.hoveredMobId && !m.dead && m.root.visible)) ||
       null;
 
     const target: TargetSummary | null =
@@ -3425,7 +3570,8 @@ export class GameEngine {
       summonCooldownPct: Math.min(1, this.summonCooldown / 3.0),
       abilityCooldowns: { ...this.abilityCooldowns },
       boneShieldTimer: this.boneShieldTimer,
-      gameTimeHours: this.gameTimeHours,
+      // The minimap clock displays whole minutes, so avoid state churn between minute changes.
+      gameTimeHours: Math.floor(this.gameTimeHours * 60) / 60,
       lastLootText: this.lastLootText,
       levelUpBanner: this.levelUpBanner,
       gameOver: Boolean(p && p.dead),
@@ -3677,6 +3823,27 @@ export class GameEngine {
 
     this.clearArenaActors();
     this.clearInspectorObjects();
+
+    // Dispose each shared pool resource once (cloned projectile meshes share templates).
+    const projectileGeometries = new Set<THREE.BufferGeometry>();
+    const projectileMaterials = new Set<THREE.Material>();
+    for (const projectile of this.projectiles) {
+      projectile.mesh.traverse((child) => {
+        if (!(child as THREE.Mesh).isMesh) return;
+        const mesh = child as THREE.Mesh;
+        projectileGeometries.add(mesh.geometry);
+        const materials = Array.isArray(mesh.material)
+          ? mesh.material
+          : [mesh.material];
+        materials.forEach((material) => projectileMaterials.add(material));
+      });
+      this.arenaGroup.remove(projectile.mesh);
+    }
+    projectileGeometries.forEach((geometry) => geometry.dispose());
+    projectileMaterials.forEach((material) => material.dispose());
+    this.companionRingMaterials.forEach((material) => material.dispose());
+    this.companionRingMaterials.clear();
+
     this.orbitControls.dispose();
     this.natureRuntime?.dispose();
     this.fbxMobRegistry.dispose();

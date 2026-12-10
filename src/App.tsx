@@ -163,6 +163,13 @@ export function App() {
     error: null,
   });
   const [arenaHud, setArenaHud] = useState<ArenaHudState>(INITIAL_ARENA);
+  const arenaHudRef = useRef<ArenaHudState>(INITIAL_ARENA);
+  const handleArenaHud = useCallback((nextState: ArenaHudState) => {
+    // The engine emits a throttled HUD snapshot; avoid React renders when its values are unchanged.
+    if (JSON.stringify(arenaHudRef.current) === JSON.stringify(nextState)) return;
+    arenaHudRef.current = nextState;
+    setArenaHud(nextState);
+  }, []);
   const [minimap, setMinimap] = useState<MinimapSnapshot>(INITIAL_MINIMAP);
   const [inspectorHud, setInspectorHud] =
     useState<InspectorState>(INITIAL_INSPECTOR);
@@ -186,7 +193,7 @@ export function App() {
     try {
       engine = new GameEngine(mount, {
         onLoading: setLoading,
-        onArenaHud: setArenaHud,
+        onArenaHud: handleArenaHud,
         onInspectorHud: setInspectorHud,
         onMinimap: setMinimap,
         onContextLostChange: setContextLost,
