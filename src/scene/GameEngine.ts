@@ -1901,7 +1901,7 @@ export class GameEngine {
     this.spawnPulseRing(px, pz, 0xf59e0b, 3.2);
     const dmg = Math.round(this.stats.spellPower * 1.05);
     for (const mob of this.mobs) {
-      if (mob.dead) continue;
+      if (mob.dead || !mob.root.visible) continue;
       const dist = Math.hypot(mob.root.position.x - px, mob.root.position.z - pz);
       if (dist <= 3.6) {
         this.applyDamageToMob(mob, dmg, true);
@@ -2175,7 +2175,7 @@ export class GameEngine {
         this.spawnPulseRing(px, pz, 0x818cf8, 7.2);
         const novaDmg = Math.round(this.stats.spellPower * 1.45);
         for (const mob of this.mobs) {
-          if (mob.dead) continue;
+          if (mob.dead || !mob.root.visible) continue;
           const d = Math.hypot(mob.root.position.x - px, mob.root.position.z - pz);
           if (d <= 7.5) {
             mob.slowTimer = 4.0;
@@ -3209,7 +3209,7 @@ export class GameEngine {
       if (!hit) {
         if (p.team === 'ally') {
           for (const m of this.mobs) {
-            if (m.dead) continue;
+            if (m.dead || !m.root.visible) continue;
             const hitRadSq =
               m.tier === 'boss' ? 1.8 : m.tier === 'miniboss' ? 1.45 : 0.95;
             const dSq =
@@ -3225,7 +3225,7 @@ export class GameEngine {
               if (p.aoeSplash) {
                 this.spawnPulseRing(p.pos.x, p.pos.z, 0x38bdf8, 4.5);
                 for (const other of this.mobs) {
-                  if (other.dead || other.id === m.id) continue;
+                  if (other.dead || !other.root.visible || other.id === m.id) continue;
                   const od = Math.hypot(
                     other.root.position.x - p.pos.x,
                     other.root.position.z - p.pos.z
