@@ -3,6 +3,7 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { MobTier, MobTypeId } from '../types/game';
 import { MOB_TIER_SPECS } from './constants';
+import { normalizeFbxMeshMaterials } from './fbxMaterials';
 
 export type FbxMobVariantId =
   | 'bunny'
@@ -157,6 +158,7 @@ function findClip(
 
 export class FbxMobRegistry {
   private assets = new Map<FbxMobVariantId, LoadedFbxMobAsset>();
+  private assetLoads = new Map<FbxMobVariantId, Promise<void>>();
   private crownGeo = new THREE.TorusGeometry(0.42, 0.075, 6, 14);
   private bossCrownMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
   private miniCrownMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
@@ -167,14 +169,18 @@ export class FbxMobRegistry {
 
   public async loadAll(
     onProgress: (loaded: number, total: number) => void,
-    toonGradient?: THREE.DataTexture
+    _toonGradient?: THREE.DataTexture
   ): Promise<void> {
     const loader = new FBXLoader();
     const total = FBX_MOB_DEFS.length;
     let finished = 0;
 
-    await Promise.all(
-      FBX_MOB_DEFS.map(async (def) => {
+    const loadOnce = (def: FbxMobDef): Promise<void> => {
+      if (this.assets.has(def.id)) return Promise.resolve();
+      const cachedLoad = this.assetLoads.get(def.id);
+      if (cachedLoad) return cachedLoad;
+
+      const pending = (async () => {
         try {
           const obj = await loadFbx(loader, def.url);
           obj.rotation.y = def.rotationY;
@@ -184,32 +190,7 @@ export class FbxMobRegistry {
               mesh.frustumCulled = false;
               mesh.castShadow = false;
               mesh.receiveShadow = false;
-
-              const toToon = (m: THREE.Material): THREE.Material => {
-                const anyMat = m as THREE.MeshPhongMaterial;
-                const tex = anyMat.map || null;
-                const col = anyMat.color
-                  ? anyMat.color.clone().lerp(new THREE.Color(0xffffff), 0.65)
-                  : new THREE.Color(0xffffff);
-                return new THREE.MeshToonMaterial({
-                  name: anyMat.name,
-                  color: col,
-                  map: tex,
-                  emissive: anyMat.emissive || new THREE.Color(0x000000),
-                  emissiveIntensity: anyMat.emissive ? 0.25 : 0,
-                  transparent: anyMat.transparent,
-                  opacity: anyMat.opacity ?? 1,
-                  alphaTest: anyMat.alphaTest ?? 0,
-                  side: anyMat.side ?? THREE.FrontSide,
-                  gradientMap: toonGradient || null,
-                });
-              };
-
-              if (Array.isArray(mesh.material)) {
-                mesh.material = mesh.material.map(toToon);
-              } else if (mesh.material) {
-                mesh.material = toToon(mesh.material);
-              }
+              normalizeFbxMeshMaterials(mesh);
             }
           });
 
@@ -217,8 +198,8 @@ export class FbxMobRegistry {
           const box = new THREE.Box3().setFromObject(obj);
           const size = new THREE.Vector3();
           box.getSize(size);
-          const rawH = Math.max(0.01, size.y);
-          const scaleFactor = def.targetHeight / rawH;
+          const rawHeight = Math.max(0.01, size.y);
+          const scaleFactor = def.targetHeight / rawHeight;
 
           const wrapper = new THREE.Group();
           wrapper.name = `FbxMob_${def.id}`;
@@ -234,11 +215,12 @@ export class FbxMobRegistry {
             -center.z
           );
           wrapper.add(obj);
+          wrapper.updateMatrixWorld(true);
 
           const rawClips = obj.animations || [];
           const clips = rawClips.map((clip) => {
-            const tracks = clip.tracks.filter((tr) => {
-              const lower = tr.name.toLowerCase();
+            const tracks = clip.tracks.filter((track) => {
+              const lower = track.name.toLowerCase();
               if (!lower.endsWith('.position')) return true;
               return !/(leg|foot|toe|arm|hand|wing)/.test(lower);
             });
@@ -276,8 +258,19 @@ export class FbxMobRegistry {
             allClips: clips,
           });
         } catch (err) {
-          // Ошибка одной модели не останавливает загрузку остальных мобов.
+          // Cache the failed attempt too: an optional missing FBX is not requested for every spawn.
           console.warn(`Не удалось загрузить FBX-модель ${def.url}:`, err);
+        }
+      })();
+
+      this.assetLoads.set(def.id, pending);
+      return pending;
+    };
+
+    await Promise.all(
+      FBX_MOB_DEFS.map(async (def) => {
+        try {
+          await loadOnce(def);
         } finally {
           finished++;
           onProgress(finished, total);
@@ -285,7 +278,6 @@ export class FbxMobRegistry {
       })
     );
   }
-
   public hasAsset(variantId: FbxMobVariantId): boolean {
     return this.assets.has(variantId);
   }
@@ -304,6 +296,14 @@ export class FbxMobRegistry {
     const cloned = SkeletonUtils.clone(asset.template) as THREE.Group;
     const tierSpec = MOB_TIER_SPECS[tier];
     cloned.scale.setScalar(tierSpec.scaleMult);
+
+    // Recompute the scaled clone bounds so each mob tier rests on its own ground plane.
+    cloned.updateMatrixWorld(true);
+    const scaledBounds = new THREE.Box3().setFromObject(cloned);
+    if (!scaledBounds.isEmpty() && Number.isFinite(scaledBounds.min.y)) {
+      cloned.position.y -= scaledBounds.min.y;
+      cloned.updateMatrixWorld(true);
+    }
 
     if (tier === 'boss' || tier === 'miniboss') {
       const crown = new THREE.Mesh(
@@ -396,5 +396,6 @@ export class FbxMobRegistry {
     geometries.forEach((geometry) => geometry.dispose());
     materials.forEach((material) => material.dispose());
     this.assets.clear();
+    this.assetLoads.clear();
   }
 }
