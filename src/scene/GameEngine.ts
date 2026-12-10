@@ -1832,7 +1832,9 @@ export class GameEngine {
 
     const targetMob =
       (this.selectedTargetId &&
-        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+        this.mobs.find(
+          (m) => m.id === this.selectedTargetId && !m.dead && m.root.visible
+        )) ||
       this.findNearestMob(this.cursorGroundPos, 4.5) ||
       this.findNearestMob(this.player.root.position, 24);
 
@@ -2026,7 +2028,9 @@ export class GameEngine {
 
         const targetMob =
           (this.selectedTargetId &&
-            this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+            this.mobs.find(
+              (m) => m.id === this.selectedTargetId && !m.dead && m.root.visible
+            )) ||
           this.findNearestMob(this.cursorGroundPos, 4.5) ||
           this.findNearestMob(this.player.root.position, 24);
         const dmg = Math.round(this.stats.spellPower * 0.72);
@@ -2583,7 +2587,10 @@ export class GameEngine {
     dt: number
   ) {
     const selectedTarget =
-      !playerInSafeZone && actor.aiTarget && !actor.aiTarget.dead
+      !playerInSafeZone &&
+      actor.aiTarget &&
+      !actor.aiTarget.dead &&
+      actor.aiTarget.root.visible
         ? actor.aiTarget
         : null;
     const isRangedUnit = actor.modelId === 'rogue' || actor.modelId === 'mage';
@@ -2898,7 +2905,7 @@ export class GameEngine {
         ally.windupTimer = Math.max(0, ally.windupTimer - dt);
         if (ally.windupTimer <= 0 && ally.pendingTargetId) {
           const target = this.mobs.find(
-            (m) => m.id === ally.pendingTargetId && !m.dead
+            (m) => m.id === ally.pendingTargetId && !m.dead && m.root.visible
           );
           ally.pendingTargetId = null;
           if (target) {
@@ -3291,9 +3298,13 @@ export class GameEngine {
     // 6. Кольцо выделенной цели и прицел
     const targetMob =
       (this.selectedTargetId &&
-        this.mobs.find((m) => m.id === this.selectedTargetId && !m.dead)) ||
+        this.mobs.find(
+          (m) => m.id === this.selectedTargetId && !m.dead && m.root.visible
+        )) ||
       (this.hoveredMobId &&
-        this.mobs.find((m) => m.id === this.hoveredMobId && !m.dead)) ||
+        this.mobs.find(
+          (m) => m.id === this.hoveredMobId && !m.dead && m.root.visible
+        )) ||
       null;
     if (targetMob && targetMob.root.visible) {
       this.targetHighlightMesh.visible = true;
