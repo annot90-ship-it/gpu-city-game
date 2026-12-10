@@ -229,13 +229,15 @@ export function groundHeightAt(x: number, z: number): number {
   const lastRadius = TERRAIN_RING_RADII[TERRAIN_RING_RADII.length - 1];
   if (radius > lastRadius) return analyticGroundHeightAt(x, z);
 
-  let ring = 0;
-  while (
-    ring < TERRAIN_RING_RADII.length - 2 &&
-    radius > TERRAIN_RING_RADII[ring + 1]
-  ) {
-    ring++;
+  // Binary search the radial interval; height sampling runs for many actors each frame.
+  let low = 0;
+  let high = TERRAIN_RING_RADII.length - 1;
+  while (low + 1 < high) {
+    const middle = (low + high) >>> 1;
+    if (radius > TERRAIN_RING_RADII[middle]) low = middle;
+    else high = middle;
   }
+  const ring = low;
 
   let angle = Math.atan2(z, x);
   if (angle < 0) angle += TERRAIN_TAU;
