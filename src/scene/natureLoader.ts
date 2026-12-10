@@ -1,0 +1,420 @@
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+export type NatureAssetId =
+  | 'CommonTree_1'
+  | 'CommonTree_2'
+  | 'CommonTree_3'
+  | 'DeadTree_1'
+  | 'DeadTree_2'
+  | 'TwistedTree_1'
+  | 'TwistedTree_2'
+  | 'Pine_1'
+  | 'Pine_2'
+  | 'Pine_3'
+  | 'Bush_Common'
+  | 'Bush_Common_Flowers'
+  | 'Grass_Common_Short'
+  | 'Grass_Common_Tall'
+  | 'Grass_Wispy_Tall'
+  | 'Fern_1'
+  | 'Flower_3_Group'
+  | 'Mushroom_Common'
+  | 'Rock_Medium_1'
+  | 'Rock_Medium_2';
+
+export interface NaturePlacement {
+  assetId: NatureAssetId;
+  zone: number; // 1..6
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale: number;
+  colliderRadius: number; // > 0 для деревьев и камней, 0 для травы и цветов
+}
+
+interface NatureSpec {
+  id: NatureAssetId;
+  url: string;
+  targetHeight: number;
+  sinkRatio: number;
+}
+
+const NATURE_SPECS: NatureSpec[] = [
+  { id: 'CommonTree_1', url: '/assets/nature/CommonTree_1.fbx', targetHeight: 6.4, sinkRatio: 0.04 },
+  { id: 'CommonTree_2', url: '/assets/nature/CommonTree_2.fbx', targetHeight: 6.8, sinkRatio: 0.04 },
+  { id: 'CommonTree_3', url: '/assets/nature/CommonTree_3.fbx', targetHeight: 7.2, sinkRatio: 0.04 },
+  { id: 'DeadTree_1', url: '/assets/nature/DeadTree_1.fbx', targetHeight: 6.8, sinkRatio: 0.05 },
+  { id: 'DeadTree_2', url: '/assets/nature/DeadTree_2.fbx', targetHeight: 7.4, sinkRatio: 0.05 },
+  { id: 'TwistedTree_1', url: '/assets/nature/TwistedTree_1.fbx', targetHeight: 7.5, sinkRatio: 0.04 },
+  { id: 'TwistedTree_2', url: '/assets/nature/TwistedTree_2.fbx', targetHeight: 7.8, sinkRatio: 0.04 },
+  { id: 'Pine_1', url: '/assets/nature/Pine_1.fbx', targetHeight: 6.6, sinkRatio: 0.04 },
+  { id: 'Pine_2', url: '/assets/nature/Pine_2.fbx', targetHeight: 6.8, sinkRatio: 0.04 },
+  { id: 'Pine_3', url: '/assets/nature/Pine_3.fbx', targetHeight: 7.0, sinkRatio: 0.04 },
+  { id: 'Bush_Common', url: '/assets/nature/Bush_Common.fbx', targetHeight: 1.35, sinkRatio: 0.14 },
+  { id: 'Bush_Common_Flowers', url: '/assets/nature/Bush_Common_Flowers.fbx', targetHeight: 1.4, sinkRatio: 0.14 },
+  { id: 'Grass_Common_Short', url: '/assets/nature/Grass_Common_Short.fbx', targetHeight: 0.72, sinkRatio: 0.05 },
+  { id: 'Grass_Common_Tall', url: '/assets/nature/Grass_Common_Tall.fbx', targetHeight: 1.05, sinkRatio: 0.05 },
+  { id: 'Grass_Wispy_Tall', url: '/assets/nature/Grass_Wispy_Tall.fbx', targetHeight: 1.0, sinkRatio: 0.05 },
+  { id: 'Fern_1', url: '/assets/nature/Fern_1.fbx', targetHeight: 1.15, sinkRatio: 0.09 },
+  { id: 'Flower_3_Group', url: '/assets/nature/Flower_3_Group.fbx', targetHeight: 0.82, sinkRatio: 0.05 },
+  { id: 'Mushroom_Common', url: '/assets/nature/Mushroom_Common.fbx', targetHeight: 0.65, sinkRatio: 0.06 },
+  { id: 'Rock_Medium_1', url: '/assets/nature/Rock_Medium_1.fbx', targetHeight: 1.75, sinkRatio: 0.16 },
+  { id: 'Rock_Medium_2', url: '/assets/nature/Rock_Medium_2.fbx', targetHeight: 1.65, sinkRatio: 0.12 },
+];
+
+/**
+ * Уплотняет геометрию с сотнями мелких групп материалов (например 812 групп в CommonTree_1)
+ * в 1..3 непрерывных draw-группы, чтобы InstancedMesh рисовал дерево за 2 draw-вызова вместо 812.
+ */
+function compactGeometryByMaterial(srcGeo: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (srcGeo.index || srcGeo.groups.length <= 4) {
+    return srcGeo;
+  }
+  const posAttr = srcGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!posAttr) return srcGeo;
+  const normAttr = srcGeo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  const uvAttr = srcGeo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+
+  const totalVerts = posAttr.count;
+  const buckets = new Map<number, number[]>();
+
+  for (const g of srcGeo.groups) {
+    const matIdx = g.materialIndex ?? 0;
+    let list = buckets.get(matIdx);
+    if (!list) {
+      list = [];
+      buckets.set(matIdx, list);
+    }
+    const end = Math.min(totalVerts, g.start + g.count);
+    for (let v = g.start; v < end; v++) {
+      list.push(v);
+    }
+  }
+
+  const newPos = new Float32Array(totalVerts * 3);
+  const newNorm = normAttr ? new Float32Array(totalVerts * 3) : null;
+  const newUv = uvAttr ? new Float32Array(totalVerts * 2) : null;
+  const dstGeo = new THREE.BufferGeometry();
+
+  let writeOffset = 0;
+  const sortedKeys = Array.from(buckets.keys()).sort((a, b) => a - b);
+  for (const matIdx of sortedKeys) {
+    const verts = buckets.get(matIdx)!;
+    if (verts.length === 0) continue;
+    const start = writeOffset;
+    for (let i = 0; i < verts.length; i++) {
+      const sv = verts[i];
+      newPos[writeOffset * 3] = posAttr.getX(sv);
+      newPos[writeOffset * 3 + 1] = posAttr.getY(sv);
+      newPos[writeOffset * 3 + 2] = posAttr.getZ(sv);
+      if (newNorm && normAttr) {
+        newNorm[writeOffset * 3] = normAttr.getX(sv);
+        newNorm[writeOffset * 3 + 1] = normAttr.getY(sv);
+        newNorm[writeOffset * 3 + 2] = normAttr.getZ(sv);
+      }
+      if (newUv && uvAttr) {
+        newUv[writeOffset * 2] = uvAttr.getX(sv);
+        newUv[writeOffset * 2 + 1] = uvAttr.getY(sv);
+      }
+      writeOffset++;
+    }
+    dstGeo.addGroup(start, verts.length, matIdx);
+  }
+
+  if (writeOffset !== totalVerts) {
+    return srcGeo;
+  }
+
+  dstGeo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+  if (newNorm) dstGeo.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
+  if (newUv) dstGeo.setAttribute('uv', new THREE.BufferAttribute(newUv, 2));
+  dstGeo.computeBoundingBox();
+  dstGeo.computeBoundingSphere();
+  srcGeo.dispose();
+  return dstGeo;
+}
+
+function getCardinalRoadFactorSimple(theta: number, halfWidthRad: number): number {
+  const quarter = Math.PI / 2;
+  const nearest = Math.round(theta / quarter) * quarter;
+  return Math.abs(theta - nearest) < halfWidthRad ? 1 : 0;
+}
+
+/**
+ * Детерминированная раскладка деревьев, травы, кустов и камней по 6 зонам острова.
+ * Коллайдеры доступны сразу на 1-м кадре, а FBX-модели подгружаются асинхронно.
+ */
+export function buildNaturePlacements(
+  groundHeightAt: (x: number, z: number) => number
+): NaturePlacement[] {
+  const out: NaturePlacement[] = [];
+  const golden = 2.399963229728653;
+
+  const add = (
+    assetId: NatureAssetId,
+    zone: number,
+    r: number,
+    a: number,
+    scale: number,
+    colliderRadius: number
+  ) => {
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r;
+    const y = groundHeightAt(x, z);
+    out.push({
+      assetId,
+      zone,
+      x,
+      y,
+      z,
+      rotY: (a * 3.7 + r * 0.13) % (Math.PI * 2),
+      scale,
+      colliderRadius,
+    });
+  };
+
+  // Зона 1 (Зелёное предгорье, 36..260 м): деревья, кусты, трава, цветы, камни
+  for (let i = 0; i < 42; i++) {
+    let a = i * golden;
+    if (getCardinalRoadFactorSimple(a, 0.14)) a += 0.24;
+    const r = 42 + ((i * 23) % 210);
+    add(i % 2 === 0 ? 'CommonTree_1' : 'CommonTree_2', 1, r, a, 0.88 + (i % 4) * 0.14, 0.85);
+  }
+  for (let i = 0; i < 70; i++) {
+    let a = i * golden * 1.13 + 0.5;
+    if (getCardinalRoadFactorSimple(a, 0.1)) a += 0.18;
+    const r = 34 + ((i * 17) % 224);
+    const id: NatureAssetId =
+      i % 4 === 0
+        ? 'Grass_Common_Short'
+        : i % 4 === 1
+        ? 'Grass_Common_Tall'
+        : i % 4 === 2
+        ? 'Flower_3_Group'
+        : 'Bush_Common';
+    add(id, 1, r, a, 0.85 + (i % 3) * 0.18, 0);
+  }
+  for (let i = 0; i < 24; i++) {
+    let a = i * golden + 1.1;
+    if (getCardinalRoadFactorSimple(a, 0.15)) a += 0.25;
+    const r = 46 + ((i * 29) % 205);
+    const sc = 0.8 + (i % 3) * 0.28;
+    add('Rock_Medium_1', 1, r, a, sc, 1.15 * sc);
+  }
+
+  // Зона 2 (Пустошь, 286..732 м): мёртвые деревья и тёмные валуны
+  for (let i = 0; i < 48; i++) {
+    const a = i * golden + 0.3;
+    const r = 290 + ((i * 37) % 430);
+    add(i % 2 === 0 ? 'DeadTree_1' : 'DeadTree_2', 2, r, a, 0.85 + (i % 3) * 0.16, 0.85);
+  }
+  for (let i = 0; i < 42; i++) {
+    const a = i * golden + 1.7;
+    const r = 295 + ((i * 41) % 425);
+    const sc = 0.9 + (i % 4) * 0.28;
+    add('Rock_Medium_2', 2, r, a, sc, 1.2 * sc);
+  }
+
+  // Зона 3 (Болото, 765..1212 м): кривые болотные деревья, папоротник, грибы, камни
+  for (let i = 0; i < 52; i++) {
+    const a = i * golden + 0.7;
+    const r = 772 + ((i * 43) % 430);
+    add(i % 2 === 0 ? 'TwistedTree_1' : 'TwistedTree_2', 3, r, a, 0.84 + (i % 3) * 0.14, 0.92);
+  }
+  for (let i = 0; i < 66; i++) {
+    const a = i * golden + 2.1;
+    const r = 768 + ((i * 31) % 435);
+    add(i % 3 === 0 ? 'Mushroom_Common' : 'Fern_1', 3, r, a, 0.9 + (i % 3) * 0.22, 0);
+  }
+  for (let i = 0; i < 32; i++) {
+    const a = i * golden + 0.2;
+    const r = 775 + ((i * 47) % 420);
+    const sc = 0.85 + (i % 3) * 0.26;
+    add('Rock_Medium_2', 3, r, a, sc, 1.18 * sc);
+  }
+
+  // Зона 4 (Предгорье, 1245..1692 м): хвойные сосны, ковыль, валуны
+  for (let i = 0; i < 52; i++) {
+    const a = i * golden + 0.9;
+    const r = 1250 + ((i * 39) % 432);
+    add(i % 2 === 0 ? 'Pine_1' : 'Pine_2', 4, r, a, 0.9 + (i % 4) * 0.14, 0.85);
+  }
+  for (let i = 0; i < 56; i++) {
+    const a = i * golden + 1.4;
+    const r = 1248 + ((i * 29) % 440);
+    add('Grass_Wispy_Tall', 4, r, a, 0.95 + (i % 3) * 0.2, 0);
+  }
+  for (let i = 0; i < 44; i++) {
+    const a = i * golden + 2.5;
+    const r = 1255 + ((i * 41) % 430);
+    const sc = 0.95 + (i % 4) * 0.26;
+    add('Rock_Medium_1', 4, r, a, sc, 1.22 * sc);
+  }
+
+  // Зона 5 (Горы, 1726..2172 м, вне перевалов): горные ели и скальные валуны
+  for (let i = 0; i < 36; i++) {
+    let a = i * golden + 0.4;
+    if (getCardinalRoadFactorSimple(a, 0.2)) a += 0.28;
+    const r = 1732 + ((i * 37) % 425);
+    add('Pine_3', 5, r, a, 0.88 + (i % 3) * 0.14, 0.85);
+  }
+  for (let i = 0; i < 52; i++) {
+    let a = i * golden + 1.9;
+    if (getCardinalRoadFactorSimple(a, 0.2)) a += 0.28;
+    const r = 1730 + ((i * 43) % 435);
+    const sc = 1.0 + (i % 4) * 0.3;
+    add(i % 2 === 0 ? 'Rock_Medium_1' : 'Rock_Medium_2', 5, r, a, sc, 1.25 * sc);
+  }
+
+  // Зона 6 (Берег, 2210..2648 м): прибрежные деревья, цветущие кусты, высокая трава и камни
+  for (let i = 0; i < 38; i++) {
+    const a = i * golden + 1.2;
+    const r = 2215 + ((i * 33) % 415);
+    add('CommonTree_3', 6, r, a, 0.88 + (i % 3) * 0.14, 0.85);
+  }
+  for (let i = 0; i < 54; i++) {
+    const a = i * golden + 2.6;
+    const r = 2212 + ((i * 29) % 425);
+    add(i % 2 === 0 ? 'Bush_Common_Flowers' : 'Grass_Wispy_Tall', 6, r, a, 0.92 + (i % 3) * 0.2, 0);
+  }
+  for (let i = 0; i < 36; i++) {
+    const a = i * golden + 0.6;
+    const r = 2220 + ((i * 41) % 410);
+    const sc = 0.92 + (i % 3) * 0.25;
+    add('Rock_Medium_1', 6, r, a, sc, 1.2 * sc);
+  }
+
+  return out;
+}
+
+export interface NatureRuntimeHandle {
+  updateVisibleZone: (playerZone: number) => void;
+  dispose: () => void;
+}
+
+export function loadNatureAsync(
+  parentGroup: THREE.Group,
+  placements: NaturePlacement[],
+  toonGradient?: THREE.DataTexture
+): NatureRuntimeHandle {
+  const zoneGroups = new Map<number, THREE.Group>();
+  for (let z = 1; z <= 6; z++) {
+    const g = new THREE.Group();
+    g.visible = z <= 2;
+    parentGroup.add(g);
+    zoneGroups.set(z, g);
+  }
+
+  const disposableGeos: THREE.BufferGeometry[] = [];
+  const disposableMats: THREE.Material[] = [];
+  let disposed = false;
+
+  const grouped = new Map<string, NaturePlacement[]>();
+  for (const p of placements) {
+    const key = `${p.zone}:${p.assetId}`;
+    let list = grouped.get(key);
+    if (!list) {
+      list = [];
+      grouped.set(key, list);
+    }
+    list.push(p);
+  }
+
+  const loader = new FBXLoader();
+  const dummy = new THREE.Object3D();
+
+  Promise.all(
+    NATURE_SPECS.map(async (spec) => {
+      try {
+        const obj = await loader.loadAsync(spec.url);
+        if (disposed) return;
+
+        let foundMesh: THREE.Mesh | null = null;
+        obj.traverse((c) => {
+          if ((c as THREE.Mesh).isMesh && !foundMesh) {
+            foundMesh = c as THREE.Mesh;
+          }
+        });
+        if (!foundMesh) return;
+        const mesh = foundMesh as THREE.Mesh;
+
+        mesh.updateMatrixWorld(true);
+        const rawGeo = mesh.geometry.clone();
+        rawGeo.applyMatrix4(mesh.matrixWorld);
+        const geo = compactGeometryByMaterial(rawGeo);
+        geo.computeBoundingBox();
+        const box = geo.boundingBox!;
+        const rawH = Math.max(0.01, box.max.y - box.min.y);
+        const baseScale = spec.targetHeight / rawH;
+        const minYWorld = box.min.y * baseScale;
+        const sinkY = spec.targetHeight * spec.sinkRatio;
+        disposableGeos.push(geo);
+
+        const convertMat = (m: THREE.Material): THREE.Material => {
+          const anyM = m as THREE.MeshPhongMaterial;
+          const col = anyM.color
+            ? anyM.color.clone().lerp(new THREE.Color(0xffffff), 0.65)
+            : new THREE.Color(0xffffff);
+          const toon = new THREE.MeshToonMaterial({
+            color: col,
+            map: anyM.map || null,
+            transparent: anyM.transparent || false,
+            alphaTest: anyM.alphaTest || (anyM.transparent ? 0.35 : 0),
+            side: anyM.side ?? THREE.DoubleSide,
+            gradientMap: toonGradient || null,
+          });
+          disposableMats.push(toon);
+          return toon;
+        };
+
+        const mat = Array.isArray(mesh.material)
+          ? mesh.material.map(convertMat)
+          : convertMat(mesh.material);
+
+        for (let z = 1; z <= 6; z++) {
+          const items = grouped.get(`${z}:${spec.id}`);
+          if (!items || items.length === 0) continue;
+
+          const inst = new THREE.InstancedMesh(geo, mat, items.length);
+          inst.castShadow = false;
+          inst.receiveShadow = false;
+          for (let i = 0; i < items.length; i++) {
+            const p = items[i];
+            const finalScale = baseScale * p.scale;
+            dummy.position.set(
+              p.x,
+              p.y - minYWorld * p.scale - sinkY * p.scale,
+              p.z
+            );
+            dummy.rotation.set(0, p.rotY, 0);
+            dummy.scale.setScalar(finalScale);
+            dummy.updateMatrix();
+            inst.setMatrixAt(i, dummy.matrix);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingSphere();
+          zoneGroups.get(z)?.add(inst);
+        }
+      } catch (err) {
+        console.warn(`Не удалось загрузить объект природы ${spec.url}:`, err);
+      }
+    })
+  );
+
+  return {
+    updateVisibleZone: (playerZone: number) => {
+      const zCenter = Math.max(1, Math.min(6, playerZone));
+      zoneGroups.forEach((g, zoneId) => {
+        g.visible = Math.abs(zoneId - zCenter) <= 1;
+      });
+    },
+    dispose: () => {
+      disposed = true;
+      disposableGeos.forEach((g) => g.dispose());
+      disposableMats.forEach((m) => m.dispose());
+      zoneGroups.forEach((g) => parentGroup.remove(g));
+    },
+  };
+}
